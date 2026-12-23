@@ -217,6 +217,31 @@ async def test_gateway_long_webchat_reply(monkeypatch):
     assert queue.empty()
 
 
+@pytest.mark.parametrize('routed', [False, True])
+async def test_gateway_setup_failure_and_retry(monkeypatch, routed):
+    from unittest.mock import AsyncMock, Mock
+    from app.messaging.gateway import MessagingGateway
+
+    gateway = MessagingGateway(use_router=routed)
+    client = next(a for a in gateway._adapters if a.platform_name == 'webchat')
+    await client.start(gateway._default_handler)
+    queue = await client.register_connection('user')
+    agent = AsyncMock()
+    agent.run.return_value = 'recovered'
+    build = Mock(side_effect=[ValueError('private config details'), agent])
+    if routed:
+        monkeypatch.setattr(gateway._router, 'get_agent', build)
+    else:
+        monkeypatch.setattr(gateway, '_get_or_create_agent', build)
+    await client.receive_from_client('user', 'hi')
+    error = queue.get_nowait()['text']
+    assert 'Error' in error and 'configuration' in error and 'private' not in error
+    await client.receive_from_client('user', 'retry')
+    assert queue.get_nowait()['text'] == 'recovered'
+    agent.run.assert_awaited_once_with('retry')
+    assert queue.empty()
+
+
 @pytest.mark.parametrize('platform,limit', [
     ('telegram', 4096), ('whatsapp', 4096), ('teams', 4000),
     ('google_chat', 4096), ('signal', 2000), ('matrix', 4000),

@@ -115,11 +115,17 @@ class MessagingGateway:
 
     async def _handle_turn(self, msg: IncomingMessage) -> None:
         logger.info(f"[Gateway] Message from {msg.platform}/{msg.user_id}: {msg.text[:80]}")
-        # Use AgentRouter if available, otherwise fall back to legacy cache
-        if self._use_router and self._router:
-            agent = self._router.get_agent(msg.platform, msg.user_id, msg.channel_id)
-        else:
-            agent = self._get_or_create_agent(msg.session_key)
+        try:
+            if self._use_router and self._router:
+                agent = self._router.get_agent(msg.platform, msg.user_id, msg.channel_id)
+            else:
+                agent = self._get_or_create_agent(msg.session_key)
+        except Exception as e:
+            logger.error(f"[Gateway] Agent setup failed: {e}")
+            await self.send(msg.platform, msg.channel_id,
+                            "Error: Could not start the agent. Check the provider and "
+                            "agent configuration, then try again.")
+            return
         try:
             result = await agent.run(msg.text)
             # Each transport handles its own per-message limits.
