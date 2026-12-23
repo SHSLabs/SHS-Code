@@ -1,10 +1,10 @@
 # SHS-Code audit — 2026-12-23
 
-Baseline `e7d6ba5`, Python 3.12.3, Linux. Status is the **observed baseline**. The last column tracks verification after changes. P0 = blocks normal messaging or reports false success, P1 = broken flow/data loss, P2 = usability or maintenance. Evidence locations refer to the baseline. Open items are not claims of fixes.
+Baseline `e7d6ba5`, Python 3.12.3, Linux. **52 findings resolved** (20 P0, 27 P1, 5 P2), plus one working baseline. See [MISSION-REPORT.md](MISSION-REPORT.md) for root causes, results and coverage limits. The status and line references describe the first reproduction, including failures discovered during follow-up runs. The last column records verification. P0 = blocks normal messaging or reports false success, P1 = broken flow/data loss, P2 = usability or maintenance.
 
 ## Reproduction environment
 
-Installed `pip install '.[test]'` into a new venv, ran console scripts outside the checkout with isolated HOME and working directories. No user credentials used. Loopback OpenAI-compatible test service at `127.0.0.1:18775/v1` returns identifiable replies, SSE, JSON, tool calls, delays and HTTP failures. Server `18776`, MCP host `18777`. Use the actual entry points for repeat checks. Baseline full pytest: 880 passed, 3 skipped, 1 failed (T1). Temporary probes/logs under `/tmp/opencode` are local; durable regression cases belong in `tests/`.
+Installed `pip install '.[test]'` into a new venv, ran console scripts outside the checkout with isolated HOME and working directories. No user credentials used. Loopback OpenAI-compatible test service at `127.0.0.1:18775/v1` returns identifiable replies, SSE, JSON, tool calls, delays and HTTP failures. Server `18776`, MCP host `18777`. Baseline full pytest: 880 passed, 3 skipped, 1 failed (T1). Regression tests are in `tests/`; the installed-package probe and run logs are local to `~/.cache/shs-probes/`.
 
 |ID|Priority/status|Evidence / symptom|Verification|
 |---|---|---|---|
@@ -62,6 +62,12 @@ Installed `pip install '.[test]'` into a new venv, ran console scripts outside t
 |T8|P0 BROKEN|`app/tool/python_execute.py:59-76,120-179`: joining before draining the queue hangs on 150,000 characters (2s deadline). Stderr text with exit 0 becomes an error; subprocess stdout leaks to the host and tool reports no output. Python 3.12 warns on fork from threaded hosts.|WORKS: `tests/test_tool_processes.py` 3 Python output tests red → green: fresh interpreter, pipes drained during execution, exact 150,000 characters, nested stdout, notice on success and exit 27 with partial output. 131 cases including T6 passed with deprecations and unraisable errors fatal.|
 |T9|P2 BROKEN|`tests/test_deep_subsystems.py:74,83,172` leaves live shells at loop close. Two unraisable transport exceptions in the `fb9c8eb` suite. `test_v420_features.py:244` deprecated instance fixture fails with `-W error::pytest.PytestRemovedIn10Warning`; pytest-asyncio warns on unset loop scope.|WORKS: shell cleanup fixture and explicit function scope (pytest-asyncio ≥0.24). Three strict-warning failures → 21 tool, filesystem, MCP and GUI cases passed with pytest deprecations and unraisable exceptions treated as errors.|
 
-Chromium baseline with CDN blocked: `marked is not defined`, draft lost, Enter did nothing, Clear kept old socket. WS probe: cancel false during delayed request; 5,124 characters cut to 4,000. Detached CLI printed `detached-84cb02`, then used `9e238d63-5bf`. After a runtime restart `/tmp` was cleared; use `~/.cache/shs-audit/bin/python` and isolated `~/.cache/shs-probes` for checks.
+## Verification history
 
-First post-repair suite: 923 passed, 15 failed (T2, T3, T5), 3 skipped. At `fb9c8eb`, 979 passed, 2 skipped, 24 warnings in 112.71s. The installed wheel passed CLI, detached, memory, tool, REST, multi, MCP and Chromium checks. Investigation of the subprocess warnings led to T6–T9 above. Final suite and wheel verification pending.
+Chromium baseline with CDN blocked: `marked is not defined`, draft lost, Enter did nothing, Clear kept old socket. WS probe: cancel false during delayed request; 5,124 characters cut to 4,000. Detached CLI printed `detached-84cb02`, then used `9e238d63-5bf`.
+
+First post-repair suite: 923 passed, 15 failed (T2, T3, T5), 3 skipped. At `fb9c8eb`, 979 passed, 2 skipped, 24 warnings in 112.71s. Investigation of the subprocess warnings led to T6–T9 above.
+
+**Final code `25cbd6a`: 997 passed, 0 failed, 2 skipped, 2 warnings in 98.27s** (`python -m pytest -rs --tb=short`, four workers). Both skips cover non-Linux OpenShell stubs. The warnings identify a temporary Fernet key and an endpoint with no model configured in test fixtures. Ruff F821 and `git diff --check origin/main` passed.
+
+Rebuilt `shscode-4.4.0` in a second venv, confirmed imports from `site-packages` and a clean `pip check`. Installed CLI, detached plan and attach, Bash, Node, Python, memory, JSON/SSE, REST, multi-agent, HTTP MCP, Chromium WebChat and GUI passed. Browser follow-up captured the full 5,124-character prior answer. Live vendor endpoints, native GGUF inference and other operating systems remain unverified.
