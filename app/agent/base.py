@@ -302,6 +302,10 @@ class BaseAgent(ABC):
     # Public run API
     # ------------------------------------------------------------------
 
+    def _start_new_task(self) -> None:
+        self._journal_task_id = None
+        self._plan_graph = None
+
     async def run(self, prompt: str) -> str:
         if self.state != AgentState.IDLE:
             raise RuntimeError(f"Agent not idle (state={self.state})")
@@ -310,8 +314,10 @@ class BaseAgent(ABC):
         # /resume explicitly supplies the task to keep (possibly the last one).
         if (self._journal_task_id and self._journal_task_id == getattr(self, '_previous_task_id', None)
                 and not getattr(self, '_resume_requested', False)):
-            self._journal_task_id = None
-            self._plan_graph = None
+            # A caller may have explicitly seeded a DAG in the journal after
+            # a planless turn. Preserve that pending work as with /resume.
+            if self._plan_graph is not None or not await self._plan_has_unfinished_work():
+                self._start_new_task()
         self._resume_requested = False
         self.memory.messages = [m for m in self.memory.messages if not (
             m.role == Role.SYSTEM and (m.content == _CHAT_MODE_DIRECTIVE
@@ -1389,6 +1395,13 @@ class BaseAgent(ABC):
         except Exception as e:
             logger.debug(f"[SessionDB] close_session failed (non-fatal): {e}")
 
+    @property
+    def run_status(self) -> str:
+        """Task outcome, distinct from the session's open/closed lifecycle."""
+        if self._finish_reason in ('max_steps', 'token_budget'):
+            return 'partial'
+        return self._final_session_state()[0]
+
     def _final_session_state(self) -> tuple[str, Optional[str]]:
         """Map the agent's final state to a session-registry state + error.
 
@@ -1397,8 +1410,6 @@ class BaseAgent(ABC):
         """
         state = getattr(self.state, "value", str(self.state)).lower()
         if state == "finished":
-            if self._finish_reason in ('max_steps', 'token_budget'):
-                return 'partial', self._finish_reason
             return "finished", None
         if state == "error":
             return "error", (

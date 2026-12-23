@@ -911,9 +911,12 @@ tool or different arguments — DO NOT repeat the same failing call.
         s = json.dumps(args, default=str)
         return s[:120] + "..." if len(s) > 120 else s
 
-    async def cleanup(self) -> None:
+    def _start_new_task(self) -> None:
+        super()._start_new_task()
         self._snapshotted_files.clear()
         self._narration_nudges = self._plan_gate_nudges = 0
+
+    async def cleanup(self) -> None:
         # SHS Code FIX (one-shot leak regression): close the LLM backend's
         # resources (aiohttp ClientSession / provider connections) BEFORE the
         # event loop stops. Previously nothing in the agent cleanup chain

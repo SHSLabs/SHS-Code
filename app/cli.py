@@ -2551,7 +2551,7 @@ def _main() -> None:
                         result = None
                         print("\nRun interrupted — state checkpointed. "
                               "Resume with:  SHSCode --continue", flush=True)
-                status = agent._final_session_state()[0] if result is not None else 'interrupted'
+                status = agent.run_status if result is not None else 'interrupted'
                 if status == 'error':
                     print(result or 'Run failed.', file=sys.stderr)
                 elif result:
