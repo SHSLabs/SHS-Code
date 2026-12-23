@@ -468,13 +468,28 @@ class TestTelegramIncoming:
         assert msg.session_key  # property computes it
         assert msg.text == "hello"
 
-    def test_gateway_resets_agent_state(self):
-        import inspect
-        from app.messaging import gateway
-        cls = getattr(gateway, "Gateway", None) or getattr(gateway, "MessagingGateway")
-        src = inspect.getsource(cls._default_handler)
-        assert "AgentState.IDLE" in src, (
-            "gateway handler must reset cached agents between messages")
+    async def test_gateway_resets_agent_state(self, monkeypatch):
+        from unittest.mock import AsyncMock
+        from app.messaging.base import IncomingMessage
+        from app.messaging.gateway import MessagingGateway
+        from app.schema import AgentState
+
+        class Agent:
+            state = AgentState.IDLE
+            async def run(self, text):
+                assert self.state == AgentState.IDLE
+                self.state = AgentState.FINISHED
+                self._step_count = 1
+                return text
+
+        gateway = MessagingGateway(use_router=False)
+        agent = Agent()
+        monkeypatch.setattr(gateway, '_get_or_create_agent', lambda key: agent)
+        monkeypatch.setattr(gateway, 'send', AsyncMock())
+        for text in ('hello', 'again'):
+            await gateway._default_handler(IncomingMessage('telegram', '7', '42', text))
+            gateway.send.assert_awaited_with('telegram', '42', text)
+            assert agent.state == AgentState.IDLE and agent._step_count == 0
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -532,11 +547,21 @@ class TestServerWiring:
         assert 'router.post("/create", dependencies=[Depends(require_api_key)]' in src
         assert 'router.delete("/{hook_id}", dependencies=[Depends(require_api_key)]' in src
 
-    def test_ws_session_row_created(self):
-        import inspect
+    def test_ws_session_row_created(self, tmp_db, monkeypatch):
+        from fastapi.testclient import TestClient
         from app.server import main as server_main
-        src = inspect.getsource(server_main.websocket_endpoint)
-        assert "create_session" in src, "WS endpoint must ensure the session row exists"
+        monkeypatch.setattr(server_main, 'db', tmp_db)
+        async def check_session(streamer, prompt):
+            row = await tmp_db.get_session(streamer.session_id)
+            await server_main.manager.send(streamer.session_id, {'row': row})
+            return prompt
+        monkeypatch.setattr(server_main.StreamingSHSCode, 'run', check_session)
+        with TestClient(server_main.app) as api, api.websocket_connect('/ws/test-id') as ws:
+            assert ws.receive_json()['type'] == 'connected'
+            assert api.get('/sessions/test-id').status_code == 404
+            ws.send_json({'prompt': 'hello', 'mode': 'plan'})
+            row = ws.receive_json()['row']
+            assert (row['id'], row['goal'], row['mode']) == ('test-id', 'hello', 'plan')
 
 
 # ═════════════════════════════════════════════════════════════════════════════
