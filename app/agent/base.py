@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import uuid
 from abc import ABC, abstractmethod
 from typing import Optional
@@ -136,6 +137,7 @@ _ACTION_VERBS = (
     "read", "summarize", "save", "store", "output", "list", "extract",
     "compare", "count", "calculate", "compute", "check", "review", "print",
 )
+_ACTION_PATTERN = re.compile(r'\b(?:' + '|'.join(map(re.escape, _ACTION_VERBS)) + r')\b')
 
 # v3.0.3: injected as a system message right before the user's message when
 # the local classifier marks the request as conversation. Mid-tier models
@@ -175,7 +177,7 @@ def classify_request(prompt: str) -> str:
 
     # Directive verbs anywhere signal work ("fix the bug in calc.py").
     starts_with_verb = words[0].lower().rstrip("s!?.") in _ACTION_VERBS
-    contains_verb = any(v in lower for v in _ACTION_VERBS)
+    contains_verb = _ACTION_PATTERN.search(lower) is not None
 
     # Greetings / identity / thanks are always chat.
     if lower.rstrip("!.? ") in (

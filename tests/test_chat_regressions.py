@@ -167,6 +167,21 @@ async def test_detached_error(tmp_path, provider):
     assert 'not found' not in Path(values['log'].strip()).read_text()
 
 
+def test_task_followed_by_chat(tmp_path, provider):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmax_retries=1')
+    result = cli(tmp_path, stdin='Read README.md\nHi there\n/exit\n')
+    assert 'Answer: Read README.md' in result.stdout and 'Answer: Hi there' in result.stdout
+    assert not any('TOOL INTELLIGENCE' in (m.get('content') or '') for m in provider[1][-1]['messages'])
+
+
+def test_conversation_verbs_are_whole_words():
+    from app.agent.base import classify_request
+    assert classify_request('What sports do you like?') == 'chat'
+    assert classify_request('Are you ready?') == 'chat'
+    assert classify_request('Can you read README.md?') == 'task'
+
+
 @pytest.mark.parametrize('stream', [True, False])
 def test_universal_json(tmp_path, provider, stream):
     url, requests = provider

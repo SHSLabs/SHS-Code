@@ -336,25 +336,18 @@ tool or different arguments — DO NOT repeat the same failing call.
         the request and re-compacted+retried once on a hard context-window
         error — previously a TokenLimitExceeded was a dead-end run error.
         """
-        goal = self._extract_current_goal()
-
-        recently_failed = self._get_recently_failed_tools()
-        selection = self._selector.score(goal, recently_failed=recently_failed)
-
-        # v3.0.1 (live NIM finding): the tool-intelligence hint is TASK
-        # machinery. For chat requests it lands as the LAST message before
-        # the request and buries the user's question under a ranking box —
-        # mid-tier models then answer the ranking box instead of the user
-        # ("I don't have any context about..."). Chat gets a clean context.
+        # Old checkpoints can have a ranking box in conversation history.
+        # Keep new hints local to this request. Never repeat goal text as a
+        # system instruction or put a synthetic user turn after the prompt.
+        self._strip_prior_hint()
+        hint = None
         if not getattr(self, "_chat_mode", False):
-            self._strip_prior_hint()
-            hint = selection.to_prompt_hint()
-            self.memory.add(Message.user(
-                f"\n{hint}\n\n"
-                "Using the tool intelligence scores above as guidance, choose the best tool "
-                "for the current step. You are not forced to pick the top-ranked tool — "
-                "use your judgement — but if you deviate, explain why in your reasoning."
-            ))
+            selection = self._selector.score(self._extract_current_goal(),
+                                             recently_failed=self._get_recently_failed_tools())
+            scores = ', '.join(f'{s.tool_name} ({s.confidence:.0%})' for s in selection.scores[:3]
+                               if re.fullmatch(r'[\w.-]+', s.tool_name))
+            if scores:
+                hint = Message.system('Suggested tools for this step (optional): ' + scores)
 
         # v3.1: proactive compaction — stay under the configured context
         # budget BEFORE the request instead of dying on a 400.
@@ -369,7 +362,12 @@ tool or different arguments — DO NOT repeat the same failing call.
         # synthesizes the missing results (and drops orphans) so a resumed
         # session ALWAYS sends a valid history. Memory itself is untouched.
         from app.schema import sanitize_tool_history
-        request_messages = sanitize_tool_history(self.memory.messages)
+        def request_messages():
+            messages = sanitize_tool_history(self.memory.messages)
+            if hint:
+                pos = next((i for i, m in enumerate(messages) if m.role != Role.SYSTEM), len(messages))
+                messages.insert(pos, hint)
+            return messages
         # v4.0.1 (mission §5): token streaming — forward content deltas to
         # the activity bus so the CLI/GUI can render live text. Tool-call
         # fragments are NOT streamed (they are internal execution detail);
@@ -383,12 +381,12 @@ tool or different arguments — DO NOT repeat the same failing call.
 
         try:
             response = await self.llm.ask_tool(
-                request_messages, tools=schemas, on_delta=_on_delta)
+                request_messages(), tools=schemas, on_delta=_on_delta)
         except Exception as exc:
             if _is_context_overflow(exc) and self._auto_compact_if_needed(force=True):
                 # one retry on the compacted context
                 response = await self.llm.ask_tool(
-                    sanitize_tool_history(self.memory.messages),
+                    request_messages(),
                     tools=schemas, on_delta=_on_delta)
             else:
                 raise
@@ -407,7 +405,8 @@ tool or different arguments — DO NOT repeat the same failing call.
         marker = "Using the tool intelligence scores above as guidance"
         self.memory.messages = [
             m for m in self.memory.messages
-            if not (m.role == Role.USER and marker in (m.content or ""))
+            if not (m.role == Role.USER and (m.content or '').lstrip().startswith('┌─ TOOL INTELLIGENCE')
+                    and marker in m.content)
         ]
 
     def _auto_compact_if_needed(self, force: bool = False) -> bool:
