@@ -382,7 +382,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
   <div class="panel" id="panel-agent">
     <div class="row" style="margin-bottom:10px">
       <span class="muted">Session:</span>
-      <input id="agent-session" style="width:280px" placeholder="(new session)">
+      <input id="agent-session" style="width:280px" readonly title="Choose a conversation in Sessions" placeholder="(new session)">
       <button class="sm" onclick="agentNewSession()">New</button>
       <button class="sm" onclick="agentCancel()" id="agent-cancel-btn" disabled>■ Cancel run</button>
       <span class="muted" style="margin-left:12px" title="Maximum agent steps for the next run. Leave empty to use the configured default (Settings panel shows it).">Steps:</span>
@@ -399,14 +399,14 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         <div id="chat-msgs"></div>
         <div id="chat-input-bar">
           <input id="chat-input" placeholder="Describe a coding task… (Enter to send)"
-                 onkeydown="if(event.key==='Enter'&&!event.shiftKey){agentSend();event.preventDefault();}">
+                 onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){agentSend();event.preventDefault();}">
           <button class="primary" onclick="agentSend()" id="agent-send-btn">Send</button>
         </div>
       </div>
       <div id="activity-col">
         <div class="card" style="flex:0 0 auto">
           <h3>Run Progress</h3>
-          <div class="kv"><span class="k">Status</span><span class="v" id="run-status">idle</span></div>
+          <div class="kv"><span class="k">Status</span><span class="v" id="run-status" role="status">idle</span></div>
           <div class="kv"><span class="k">Step</span><span class="v" id="run-step">—</span></div>
           <div class="kv"><span class="k">Finish reason</span><span class="v" id="run-reason">—</span></div>
           <div class="kv"><span class="k">Tool calls</span><span class="v" id="run-tools">—</span></div>
@@ -954,36 +954,63 @@ LOADERS.dashboard = async () => {
 
 /* ═════════════════════════ AGENT (chat + events) ═════════════════════════ */
 let ws = null, wsSession = null, streamingMsg = null, runActive = false;
+let reconnectTimer, pendingText = '', sessionHistory = [];
 let toolCallCount = 0, currentStep = 0;
 
 function wsUrl(sessionId) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const key = API_KEY ? `?api_key=${encodeURIComponent(API_KEY)}` : '';
-  return `${proto}//${location.host}/ws/chat/${sessionId}${key}`;
+  return `${proto}//${location.host}/ws/chat/${encodeURIComponent(sessionId)}${key}`;
 }
 function agentConnect(sessionId) {
-  if (ws) { try { ws.close(); } catch(e){} }
+  clearTimeout(reconnectTimer);
+  if (ws) ws.close();
+  if (sessionId !== wsSession) {
+    $('chat-msgs').replaceChildren(); $('activity-feed').replaceChildren();
+    $('run-step').textContent = $('run-reason').textContent = $('run-tools').textContent = '—';
+  }
+  endRun('connecting');
   wsSession = sessionId;
-  ws = new WebSocket(wsUrl(sessionId));
-  ws.onopen = () => { $('ws-dot').className = 'dot on'; $('ws-label').textContent = 'WebSocket connected'; };
+  $('ws-dot').className = 'dot off'; $('ws-label').textContent = 'WebSocket connecting…';
+  const socket = ws = new WebSocket(wsUrl(sessionId));
+  ws.onopen = () => {
+    if (socket !== ws) return;
+    $('ws-dot').className = 'dot on'; $('ws-label').textContent = 'WebSocket connected';
+    setRunState('idle');
+  };
   ws.onclose = () => {
+    if (socket !== ws) return;
     $('ws-dot').className = 'dot off'; $('ws-label').textContent = 'WebSocket disconnected';
-    if (runActive) setRunState('disconnected');
-    setTimeout(() => { if (wsSession) agentConnect(wsSession); }, 3000);
+    if (runActive) addMsg('system', 'Connection lost. Check Sessions for the run outcome.');
+    endRun('disconnected');
+    reconnectTimer = setTimeout(() => { if (socket === ws) agentConnect(sessionId); }, 3000);
   };
   ws.onmessage = (ev) => {
+    if (socket !== ws) return;
     let f; try { f = JSON.parse(ev.data); } catch(e) { return; }
     handleEvent(f);
   };
 }
 function setRunState(s) {
   $('run-status').textContent = s;
-  $('agent-cancel-btn').disabled = !runActive;
+  $('agent-cancel-btn').disabled = !runActive || s !== 'running';
   $('agent-send-btn').disabled = runActive;
+  $('chat-input').readOnly = !!pendingText;
+}
+function endRun(s) {
+  pendingText = ''; streamingMsg = null; runActive = false;
+  setRunState(s);
+}
+function acceptDraft() {
+  if (!pendingText) return;
+  addMsg('user', pendingText);
+  $('chat-input').value = '';
+  pendingText = '';
 }
 function handleEvent(f) {
   const ev = f.event || f.type;
   if (ev === 'llm_delta') {
+    if (!runActive) return;
     if (!streamingMsg) {
       streamingMsg = addMsg('assistant', '');
     }
@@ -992,6 +1019,7 @@ function handleEvent(f) {
     return;
   }
   if (ev === 'agent_start') {
+    acceptDraft();
     runActive = true; toolCallCount = 0; currentStep = 0;
     setRunState('running'); $('run-reason').textContent = '—'; $('run-tools').textContent = '0';
     actLine('● run started', 'ok');
@@ -1017,20 +1045,19 @@ function handleEvent(f) {
   if (ev === 'task_partial') actLine(`⚠ task partial: ${esc(f.reason||'')}`, 'err');
   if (ev === 'task_complete') actLine('✓ task completed', 'ok');
   if (ev === 'agent_done') {
-    runActive = false; setRunState(f.state || 'finished');
     $('run-reason').textContent = f.finish_reason || '—';
-    if (streamingMsg && streamingMsg.querySelector('.body').textContent.trim() === (f.output||'').trim()) {
-      streamingMsg = null;      // already streamed — don't duplicate
-    } else {
-      streamingMsg = null;
-      if (f.output) addMsg('assistant', f.output);
-    }
-    addMsg('system', `— run finished · ${f.steps} steps · ${f.finish_reason || ''} —`);
+    if (f.output) (streamingMsg || addMsg('assistant', '')).querySelector('.body').textContent = f.output;
+    endRun(f.state || 'finished');
+    addMsg('system', `— ${f.state || 'finished'} · ${f.steps} steps · ${f.finish_reason || ''} —`);
     scrollChat();
   }
+  if (ev === 'agent_cancelled') {
+    endRun('interrupted');
+    $('run-reason').textContent = 'cancelled';
+    addMsg('system', 'Run cancelled.');
+  }
   if (ev === 'agent_error' || ev === 'error') {
-    runActive = false; setRunState('error');
-    streamingMsg = null;
+    endRun('error');
     addMsg('system', '✗ ' + (f.error || f.message || 'error'));
   }
 }
@@ -1056,7 +1083,6 @@ function actLine(text, cls) {
 function agentNewSession() {
   const sid = 'gui-' + Date.now().toString(36);
   $('agent-session').value = sid;
-  $('chat-msgs').innerHTML = ''; $('activity-feed').innerHTML = '';
   agentConnect(sid);
   addMsg('system', `— new session ${sid} —`);
 }
@@ -1065,36 +1091,49 @@ async function agentSend() {
   const text = input.value.trim();
   if (!text || runActive) return;
   if (!wsSession) agentNewSession();
-  if (!ws || ws.readyState !== 1) { addMsg('system', '✗ WebSocket not connected'); return; }
-  addMsg('user', text);
-  input.value = '';
+  const detached = $('agent-detach').checked;
+  if (!detached && ws?.readyState !== WebSocket.OPEN) {
+    addMsg('system', 'Waiting for connection. Your draft is here; send again when connected.');
+    return;
+  }
   // v4.3.0: the user decides the step budget. A value in the Steps box is
   // sent with the prompt (highest priority); empty = use the configured
   // default (Settings panel / config file) — never a hidden hardcoded 30.
   const payload = {type: 'prompt', prompt: text};
   const msEl = $('agent-max-steps');
-  const msVal = msEl ? parseInt(msEl.value, 10) : NaN;
-  if (!Number.isNaN(msVal) && msVal >= 1) payload.max_steps = msVal;
+  if (!msEl.reportValidity()) return;
+  if (msEl.value) payload.max_steps = msEl.valueAsNumber;
+  pendingText = text; runActive = true; setRunState('sending');
   // v4.3.0: detached mode — the task runs as its own OS process and
   // survives server/browser shutdowns; monitor in Sessions → Detached runs.
-  const detEl = $('agent-detach');
-  if (detEl && detEl.checked) {
-    const body = {prompt: text, detach: true};
-    if (!Number.isNaN(msVal) && msVal >= 1) body.max_steps = msVal;
-    const r = await apiPost('/run', body);
+  if (detached) {
+    const session = wsSession;
+    const r = await apiPost('/run', {prompt: text, max_steps: payload.max_steps, detach: true})
+      .catch(e => ({detail: e.message}));
+    if (session !== wsSession) return;
     if (r.session_id) {
+      acceptDraft();
+      endRun('detached');
       addMsg('system', `⏳ detached run started — run id ${r.run_id || '?'} · session ${r.session_id}` +
               (r.log_path ? ` · log ${r.log_path}` : '') +
               '. It keeps running even if this page or the server restarts. Monitor: Sessions panel → Detached runs.');
     } else {
-      addMsg('system', '✗ detached run failed: ' + (r.detail || 'unknown error'));
+      endRun('error');
+      addMsg('system', '✗ detached run failed: ' + (r.detail || r.__error || 'unknown error'));
     }
     return;
   }
-  ws.send(JSON.stringify(payload));
+  try { ws.send(JSON.stringify(payload)); }
+  catch { endRun('error'); addMsg('system', 'Could not send. Check the connection and retry.'); }
 }
 async function agentCancel() {
-  if (wsSession) await apiPost(`/sessions/${wsSession}/cancel`, {});
+  const socket = ws;
+  setRunState('cancelling');
+  const r = await apiPost(`/sessions/${encodeURIComponent(wsSession)}/cancel`, {})
+    .catch(e => ({detail: e.message}));
+  if (ws !== socket || !runActive || r.cancelled) return;
+  setRunState('running');
+  addMsg('system', 'Could not cancel: ' + (r.detail || r.__error || 'try again'));
 }
 
 /* ═════════════════════════ TASKS ═════════════════════════ */
@@ -1484,22 +1523,30 @@ LOADERS.sessions = async () => {
   } catch (e) { /* runs endpoint unavailable */ }
 };
 async function sessionDetail(sid) {
-  const d = await api(`/sessions/${sid}/messages`);
+  $('session-messages').dataset.sid = sid;
+  sessionHistory = [];
+  const d = await api(`/sessions/${encodeURIComponent(sid)}/messages`);
+  if ($('session-messages').dataset.sid !== sid) return;
+  sessionHistory = d.messages || [];
   $('session-detail').style.display = 'block';
   $('session-detail-title').textContent = 'Session ' + sid.slice(0, 12);
-  $('session-messages').dataset.sid = sid;
-  $('session-messages').innerHTML = (d.messages || []).map(m =>
+  $('session-messages').innerHTML = sessionHistory.map(m =>
     `<div class="kv"><span class="k" style="min-width:70px">${esc(m.role)}</span>
      ${m.kind === 'interim' ? '<span class="badge b-gray">interim</span>' : ''}
-     <span class="v" style="flex:1;padding-left:8px;white-space:pre-wrap">${esc((m.content||'').slice(0,500))}</span></div>`
+     <span class="v" style="flex:1;padding-left:8px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.content)}</span></div>`
   ).join('') || '<div class="empty">No messages.</div>';
 }
 function continueSession() {
   const sid = $('session-messages').dataset.sid;
   if (!sid) return;
   document.querySelector('.nav-item[data-panel="agent"]').click();
+  if (sid === wsSession && runActive) return;
   $('agent-session').value = sid;
   agentConnect(sid);
+  $('chat-msgs').replaceChildren();
+  for (const m of sessionHistory) {
+    if (m.kind !== 'interim' && ['user', 'assistant'].includes(m.role)) addMsg(m.role, m.content);
+  }
   addMsg('system', `— continuing session ${sid} —`);
 }
 
@@ -1540,19 +1587,20 @@ LOADERS.settings = async () => {
   if (cfg.max_steps) { const el = $('set-max-steps'); if (el && !el.value) el.placeholder = `current: ${cfg.max_steps}`; }
 };
 async function setMaxSteps() {
-  const v = parseInt(($('set-max-steps').value || '').trim(), 10);
-  if (Number.isNaN(v) || v < 1) { $('set-ms-result').textContent = 'enter a whole number ≥ 1'; return; }
-  const r = await apiPost('/config/max-steps', {value: v});
+  const v = Number($('set-max-steps').value);
+  if (!Number.isSafeInteger(v) || v < 1) { $('set-ms-result').textContent = 'enter a whole number ≥ 1'; return; }
+  const r = await apiPost('/config/max-steps', {value: v}).catch(e => ({detail: e.message}));
   $('set-ms-result').textContent = r.ok
     ? `✓ default max steps = ${r.max_steps} (source: ${r.max_steps_source})`
-    : (r.detail || 'failed');
-  LOADERS.settings();
+    : (r.detail || r.__error || 'Save failed');
+  if (r.ok) await LOADERS.settings();
 }
 async function clearMaxSteps() {
-  const r = await apiPost('/config/max-steps', {value: null});
+  const r = await apiPost('/config/max-steps', {value: null}).catch(e => ({detail: e.message}));
   $('set-ms-result').textContent = r.ok
     ? `cleared — now ${r.max_steps} (source: ${r.max_steps_source})`
-    : (r.detail || 'failed');
+    : (r.detail || r.__error || 'Reset failed');
+  if (!r.ok) return;
   $('set-max-steps').value = '';
   LOADERS.settings();
 }
@@ -1564,9 +1612,12 @@ async function switchModel() {
   });
   if ($('set-apikey').value.trim()) body.api_key = $('set-apikey').value.trim();
   if (!Object.keys(body).length) { $('set-result').textContent = 'nothing to change'; return; }
-  const r = await apiPost('/settings/model', body);
-  $('set-result').textContent = r.switched ? '✓ applied — new agents use it' : (r.error || 'failed');
-  LOADERS.settings();
+  const r = await apiPost('/settings/model', body).catch(e => ({detail: e.message}));
+  $('set-result').textContent = r.switched ? '✓ applied — new agents use it' : (r.detail || r.__error || r.error || 'Save failed');
+  if (r.switched) {
+    $('set-apikey').value = '';
+    await LOADERS.settings();
+  }
 }
 
 /* ── boot ── */
