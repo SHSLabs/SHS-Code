@@ -432,6 +432,7 @@ class Config:
         # v4.3.0 provenance: which layer supplied max_steps (file path / env)
         self._max_steps_file: Optional[str] = None
         self._max_steps_source: Optional[str] = None
+        self._path = path
         self._data: AppConfig = self._load(path)
 
     @classmethod
@@ -514,22 +515,24 @@ class Config:
         """
         try:
             import yaml as __yaml
-            if value is not None and (not isinstance(value, int) or value < 1):
+            if value is not None and (type(value) is not int or value < 1):
                 return None
             target = self.active_config_path()
             data: dict = {}
             if target.exists():
-                try:
-                    data = __yaml.safe_load(target.read_text(encoding="utf-8")) or {}
-                except Exception:
-                    data = {}
+                data = __yaml.safe_load(target.read_text(encoding="utf-8")) or {}
             if value is None:
                 data.pop("max_steps", None)
-                os.environ.pop("SHSCODE_MAX_STEPS", None)
-                os.environ.pop("MANUSCLAW_MAX_STEPS", None)
+                # Validate the lower layer before committing the reset. A
+                # restarted server may have loaded the override from disk.
+                from copy import copy
+                restored = copy(self)
+                restored._max_steps_file = None
+                raw = restored._load_config_files(self._path, skip_steps=target)
+                steps = AppConfig.model_validate(raw).max_steps
+                source = restored._max_steps_file
             else:
                 data["max_steps"] = int(value)
-                os.environ["SHSCODE_MAX_STEPS"] = str(int(value))
             tmp = target.with_suffix(".tmp")
             tmp.write_text(__yaml.safe_dump(data, allow_unicode=True),
                            encoding="utf-8")
@@ -538,6 +541,14 @@ class Config:
             except OSError:
                 pass
             os.replace(tmp, target)
+            if value is None:
+                os.environ.pop('SHSCODE_MAX_STEPS', None)
+                os.environ.pop('MANUSCLAW_MAX_STEPS', None)
+                self._data.max_steps = steps
+                self._max_steps_source = f'file {source}' if source else 'default (30)'
+                self._max_steps_file = source
+            else:
+                os.environ['SHSCODE_MAX_STEPS'] = str(value)
             return target
         except Exception:
             return None
@@ -709,7 +720,7 @@ class Config:
         except ImportError:
             pass
 
-    def _load_config_files(self, legacy_path: str) -> dict:
+    def _load_config_files(self, legacy_path: str, *, skip_steps: Optional[Path] = None) -> dict:
         """Load and MERGE all config layers.
 
         SHS Code FIX (config shadowing): the old loader returned the FIRST
@@ -745,6 +756,8 @@ class Config:
                     with open(p, "rb") as f:
                         data = tomllib.load(f)
                 if isinstance(data, dict):
+                    if p == skip_steps:
+                        data.pop('max_steps', None)
                     # v3.0.1: an EMPTY list in a higher layer means "no
                     # opinion", not "erase" — the MCP manager writes
                     # ``mcp_servers: []`` into the home yaml whenever

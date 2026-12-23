@@ -109,6 +109,35 @@ def test_workspace_memory_view(client, tmp_path, monkeypatch):
     assert client.get('/memory').json()['memory_md']['content'] == 'task number 819'
 
 
+def test_budget_save_failure(client, tmp_path, monkeypatch):
+    from app.config import Config
+    path = tmp_path / 'config.yaml'
+    monkeypatch.setattr(Config, 'active_config_path', lambda _: path)
+    monkeypatch.setenv('SHSCODE_MAX_STEPS', '9')
+    path.write_text('llm: [broken')
+    assert client.post('/config/max-steps', json={'value': 7}).is_server_error
+    assert path.read_text() == 'llm: [broken'
+    assert client.get('/config').json()['max_steps'] == 9
+    path.unlink()
+    path.with_suffix('.tmp').mkdir()
+    assert client.post('/config/max-steps', json={'value': None}).is_server_error
+    assert client.get('/config').json()['max_steps'] == 9
+    assert client.post('/config/max-steps', json={'value': True}).is_client_error
+
+
+def test_budget_clear_after_restart(client, tmp_path, monkeypatch):
+    import app.config as config
+    monkeypatch.setattr(config, '_HOME', tmp_path/'home')
+    config._HOME.mkdir(exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv('SHSCODE_MAX_STEPS', raising=False)
+    (tmp_path/'config.toml').write_text('max_steps=6')
+    (config._HOME/'config.yaml').write_text('max_steps: 7')
+    monkeypatch.setattr(config.Config, '_instance', config.Config())
+    assert client.get('/config').json()['max_steps'] == 7
+    assert client.post('/config/max-steps', json={'value': None}).json()['max_steps'] == 6
+
+
 def test_requested_multi_role(client):
     result = client.post('/multi-agent', json={'goal': 'Hi', 'roles': ['qa']}).json()['result']
     assert '✗ QA ' in result and '✓ Engineer ' not in result

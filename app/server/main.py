@@ -895,7 +895,7 @@ class GitOpRequest(BaseModel):
 
 class MaxStepsRequest(BaseModel):
     """v4.3.0: user-controlled max_steps default (GUI Settings panel)."""
-    value: Optional[int] = None        # None = remove override (config/default)
+    value: Optional[StrictInt] = None  # None = remove override (config/default)
 
 
 @app.post("/config/max-steps", dependencies=[Depends(require_api_key)])
@@ -911,6 +911,8 @@ async def set_max_steps(req: MaxStepsRequest):
         raise HTTPException(status_code=400,
                             detail="max_steps must be an integer >= 1")
     written = Config.get().save_max_steps(req.value)
+    if not written:
+        raise HTTPException(500, 'Could not save step settings. Check the active config file.')
     value, source = effective_max_steps()
     return {"max_steps": value, "max_steps_source": source,
             "persisted_to": str(written) if written else None,
