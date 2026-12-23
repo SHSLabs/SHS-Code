@@ -336,6 +336,13 @@ class UniversalClient:
                 raise ValueError(f"Bad request (stream): {body[:400]}")
             resp.raise_for_status()
 
+            if getattr(resp, 'content_type', '') == 'application/json':
+                # Some compatible servers ignore stream=true and return a
+                # complete response. Consume it without billing a second call.
+                data = await resp.json()
+                if not data.get('choices'):
+                    raise RuntimeError('Provider returned JSON without a completion')
+                return data
             async for raw_line in resp.content:
                 try:
                     line = raw_line.decode("utf-8", errors="ignore").strip()
@@ -376,6 +383,8 @@ class UniversalClient:
                         if fn.get("arguments"):
                             acc["function"]["arguments"] += fn["arguments"]
 
+        if not content_parts and not tool_acc:
+            raise RuntimeError('Provider returned an empty stream; check model and endpoint.')
         message: dict[str, Any] = {
             "role": "assistant",
             "content": "".join(content_parts) if content_parts else None,
@@ -838,8 +847,8 @@ class LLM:
     To wire: agent.llm.token_budget = agent.token_budget (done in ReActAgent via init hook).
     """
 
-    def __init__(self, token_budget: int = 0) -> None:
-        cfg = Config.get()
+    def __init__(self, token_budget: int = 0, *, cfg=None) -> None:
+        cfg = cfg or Config.get()
         # Use config budget if caller did not override
         effective_budget = token_budget if token_budget > 0 else cfg.token_budget
         self.token_budget = TokenBudget(max_tokens=effective_budget)
@@ -883,7 +892,8 @@ class LLM:
         credential pool; token budget and all caller-side state are preserved.
         Args use `...` sentinel so omitted fields keep their current value."""
         cfg = Config.get()
-        llmc = cfg.llm
+        candidate = cfg._data.model_copy(deep=True)
+        llmc = candidate.llm
         if provider is not None and provider is not ...:
             llmc.provider = provider.strip().lower()
         if model is not None and model is not ...:
@@ -897,10 +907,13 @@ class LLM:
         if temperature is not None:
             llmc.temperature = temperature
 
+        backend = self._build_backend(candidate)
+        pool = self._build_pool(candidate)
         await self.cleanup_backend()
-        self._backend = self._build_backend(cfg)
+        cfg._data.llm = llmc
+        self._backend = backend
         self._backend_closed = False
-        self._pool = self._build_pool(cfg)
+        self._pool = pool
         self._max_retries = max(1, int(llmc.max_retries or MAX_RETRIES))
         self._provider = (llmc.provider or "").lower()
         self._model = llmc.model or ""
@@ -1060,6 +1073,8 @@ class LLM:
                 temperature=cfg.llm.temperature, extra_headers=cfg.llm.extra_headers or {},
                 timeout=cfg.llm.timeout,
             )
+        if provider in ('openai', 'anthropic', 'google', 'gemini', 'mistral') and not cfg.llm.api_key:
+            raise ValueError(f'Provider {provider} needs an API key. Set LLM_API_KEY or llm.api_key.')
         if provider == "openai":
             return OpenAIClient(cfg.llm)
         if provider == "anthropic":
@@ -1079,8 +1094,7 @@ class LLM:
                 temperature=cfg.llm.temperature,
                 timeout=cfg.llm.timeout,
             )
-        logger.warning(f"No valid LLM config (provider={provider!r}). Using MockLLM.")
-        return MockLLM()
+        raise ValueError(f'Provider {provider!r} requires an endpoint. Set LLM_BASE_URL or llm.base_url.')
 
     # v4.0 OPT-11: smart model routing (fast vs strong, benchmark vs production)
     def _v4_route(self, task_kind: str = "general"):
@@ -1251,7 +1265,8 @@ class LLM:
                 # consumer when the backend supports it (UniversalClient
                 # streams; SDK clients fall back to whole-message delivery
                 # via **kwargs tolerance or the accepts-check below).
-                if on_delta is not None and _backend_accepts_on_delta(self._backend):
+                if (on_delta is not None and Config.get().llm.streaming.enabled
+                        and _backend_accepts_on_delta(self._backend)):
                     chat_kwargs["on_delta"] = on_delta
 
                 # FIX: Long-wait progress heartbeat — start background monitor

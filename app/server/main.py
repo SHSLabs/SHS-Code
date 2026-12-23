@@ -20,7 +20,10 @@ import json
 import os
 import time
 from collections import OrderedDict
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from app.git_providers.github_provider import GitHubProvider
 
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -1126,25 +1129,23 @@ async def switch_model(req: ModelSwitchRequest):
     switch (in-flight runs keep their backend — context is never destroyed)."""
     from app.config import Config
     from app.llm.llm import LLM
+    cfg = Config.get()
+    candidate = cfg._data.model_copy(deep=True)
+    changes = {k: v.strip() for k, v in req.model_dump(exclude_none=True).items() if v.strip()}
+    if not changes:
+        raise HTTPException(400, 'Supply a model or provider setting.')
+    for key, value in changes.items():
+        setattr(candidate.llm, key, value.lower() if key == 'provider' else value)
     try:
-        cfg = Config.get()
-        if req.base_url:
-            cfg.llm.base_url = req.base_url
-        if req.provider:
-            cfg.llm.provider = req.provider
-        if req.model:
-            cfg.llm.model = req.model
-        if req.api_key:
-            cfg.llm.api_key = req.api_key
-        Config.save_llm()
-        result = await LLM().switch(
-            provider=req.provider or cfg.llm.provider,
-            model=req.model or cfg.llm.model,
-            base_url=req.base_url or cfg.llm.base_url,
-            api_key=req.api_key or cfg.llm.api_key)
-        return {"switched": True, "result": {k: str(v) for k, v in result.items()}}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)[:400])
+        probe = LLM(cfg=candidate)
+    except (ValueError, ImportError, OSError) as exc:
+        raise HTTPException(400, str(exc)[:400]) from exc
+    try:
+        if not cfg.save_llm(candidate=candidate.llm):
+            raise HTTPException(500, 'Could not save model settings. Check the active config file.')
+        return {'switched': True, 'result': probe.backend_info()}
+    finally:
+        await probe.cleanup_backend()
 
 
 @app.get("/sessions/{session_id}/messages", dependencies=[Depends(require_api_key)])

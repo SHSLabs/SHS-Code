@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 from logging.config import fileConfig
 
 from alembic import context
@@ -89,18 +90,15 @@ def _get_database_url() -> str:
 
         cfg = Config.get()
         # Try to get a DB URL from config — currently SHS Code uses SQLite
-        sessions = Path(cfg.workspace_dir) / ".sessions"
+        sessions = Path(env.getenv('WORKSPACE', cfg.workspace_dir)) / '.sessions'
+        sessions.mkdir(parents=True, exist_ok=True)
         db_file = "shscode.db"
         if not (sessions / "shscode.db").exists() and (sessions / "manusclaw.db").exists():
             db_file = "manusclaw.db"  # legacy pre-rename database
-        db_path = os.path.join(cfg.workspace_dir, ".sessions", db_file)
+        db_path = sessions / db_file
         return f"sqlite:///{db_path}"
-    except Exception:
-        pass
-
-    # 4. Default
-    default_path = os.path.join("workspace", ".sessions", "shscode.db")
-    return f"sqlite:///{default_path}"
+    except Exception as exc:
+        raise RuntimeError('Cannot resolve session database; set SHSCODE_DB_URL explicitly.') from exc
 
 
 # Override sqlalchemy.url in the config

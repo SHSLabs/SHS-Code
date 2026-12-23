@@ -467,7 +467,7 @@ class Config:
         _HOME.mkdir(parents=True, exist_ok=True)
         return _HOME / "config.yaml"
 
-    def save_llm(self, persist: bool = True) -> Optional[Path]:
+    def save_llm(self, persist: bool = True, *, candidate: Optional[LLMConfig] = None) -> Optional[Path]:
         """Persist the current live LLM settings (provider/model/key/rate limit).
         Returns the written path or None on failure. Secrets are written with
         0600 perms; failures never raise into callers."""
@@ -476,11 +476,8 @@ class Config:
             target = self.active_config_path()
             data: dict = {}
             if target.exists():
-                try:
-                    data = __yaml.safe_load(target.read_text(encoding="utf-8")) or {}
-                except Exception:
-                    data = {}
-            llm = self._data.llm
+                data = __yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+            llm = candidate or self._data.llm
             data.setdefault("llm", {})
             data["llm"].update({
                 "provider": llm.provider,
@@ -501,6 +498,8 @@ class Config:
                 except OSError:
                     pass
                 os.replace(tmp, target)
+                if candidate is not None:
+                    self._data.llm = candidate
             return target
         except Exception:
             return None
@@ -587,35 +586,22 @@ class Config:
 
         cfg.env = app_env
 
-        # Overlay environment variables
-        if not cfg.llm.api_key:
-            # FIX: Pick provider-specific env var first so that having both
-            # OPENAI_API_KEY and ANTHROPIC_API_KEY doesn't incorrectly pick
-            # OPENAI_API_KEY when provider="anthropic".
-            _provider_key_map = {
-                "openai":    os.getenv("OPENAI_API_KEY"),
-                "anthropic": os.getenv("ANTHROPIC_API_KEY"),
-                "mistral":   os.getenv("MISTRAL_API_KEY"),
-                "google":    os.getenv("GOOGLE_API_KEY"),
-                "gemini":    os.getenv("GOOGLE_API_KEY"),
-            }
-            cfg.llm.api_key = (
-                _provider_key_map.get(cfg.llm.provider)
-                or os.getenv("OPENAI_API_KEY")
-                or os.getenv("ANTHROPIC_API_KEY")
-                or os.getenv("MISTRAL_API_KEY")
-                or os.getenv("LLM_API_KEY")
-                # SHS Code FIX: NVIDIA NIM convention — a universal/NIM
-                # endpoint configured via LLM_BASE_URL + NVIDIA_API_KEY
-                # (no LLM_API_KEY) must also resolve its key.
-                or os.getenv("NVIDIA_API_KEY")
-            )
-        if not cfg.llm.base_url:
-            cfg.llm.base_url = os.getenv("LLM_BASE_URL")
-        if cfg.llm.provider in ("mock", ""):
-            detected = self._detect_provider()
-            if detected:
-                cfg.llm.provider = detected
+        # Select the endpoint before resolving provider-specific settings.
+        endpoint = os.getenv('LLM_BASE_URL')
+        if endpoint and endpoint != cfg.llm.base_url:
+            cfg.llm.base_url = endpoint
+            cfg.llm.api_key = None
+            cfg.llm.extra_api_keys = []
+            cfg.llm.extra_headers = {}
+        if cfg.llm.provider in ('mock', '') and 'provider' not in raw.get('llm', {}):
+            cfg.llm.provider = ('universal' if cfg.llm.base_url else self._detect_provider()) or 'mock'
+        cfg.llm.provider = cfg.llm.provider.strip().lower()
+        vendor = 'google' if cfg.llm.provider == 'gemini' else cfg.llm.provider
+        vendor_key = os.getenv(f'{vendor.upper()}_API_KEY') if vendor in (
+            'google', 'openai', 'anthropic', 'mistral', 'groq', 'openrouter', 'together') else None
+        if cfg.llm.base_url and 'integrate.api.nvidia.com' in cfg.llm.base_url:
+            vendor_key = os.getenv('NVIDIA_API_KEY')
+        cfg.llm.api_key = os.getenv('LLM_API_KEY') or vendor_key or cfg.llm.api_key
 
         # Model override: CLI flag wins; standard LLM_MODEL env var also
         # honored so env-var-only setups (NIM/vLLM/Together via ~/.shscode/.env)
@@ -658,16 +644,6 @@ class Config:
                 # nothing treats 5 as an explicitly configured budget.
                 self._max_steps_source = "default (30; test env uses 5)"
             cfg.runflow.timeout = 60
-
-        # Final fallback
-        safe_providers = {"mock", "ollama", "lmstudio", "universal", "openai-compat", "gguf", "huggingface", "hf", ""}
-        if cfg.llm.provider not in safe_providers and not cfg.llm.api_key and not cfg.llm.base_url:
-            import warnings
-            warnings.warn(
-                f"LLM provider {cfg.llm.provider!r} needs API key. Falling back to MockLLM.",
-                stacklevel=3,
-            )
-            cfg.llm.provider = "mock"
 
         cfg.redact_secrets = (
             cfg.logging.redact_secrets
@@ -727,7 +703,7 @@ class Config:
         candidates.append(Path(".env"))
         try:
             from dotenv import load_dotenv
-            for p in reversed(candidates):
+            for p in candidates:
                 if p.exists():
                     load_dotenv(p, override=False)
         except ImportError:
@@ -793,21 +769,13 @@ class Config:
 
     @staticmethod
     def _detect_provider() -> Optional[str]:
+        if os.getenv('LLM_BASE_URL'): return 'universal'
         if os.getenv("OPENAI_API_KEY"):    return "openai"
         if os.getenv("ANTHROPIC_API_KEY"): return "anthropic"
         if os.getenv("MISTRAL_API_KEY"):   return "mistral"
         if os.getenv("AWS_ACCESS_KEY_ID") and os.getenv("AWS_SECRET_ACCESS_KEY"):
             return "bedrock"
         if os.getenv("GOOGLE_API_KEY"):    return "google"
-        # SHS Code FIX (any-directory universal — found in live NIM E2E):
-        # an explicit LLM_BASE_URL defines an OpenAI-compatible endpoint
-        # (NVIDIA NIM, vLLM, Together, Groq, ...). Previously this returned
-        # None -> provider stayed "mock" -> SILENT MockLLM fallback whenever
-        # the agent ran outside a directory containing a project config.toml.
-        # Env-based universal configuration (LLM_BASE_URL + LLM_API_KEY or
-        # NVIDIA_API_KEY) must work in ANY cwd, not only inside the repo.
-        if os.getenv("LLM_BASE_URL"):
-            return "universal"
         return None
 
     # ------------------------------------------------------------------

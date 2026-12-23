@@ -165,3 +165,83 @@ async def test_detached_error(tmp_path, provider):
     row = json.loads(path.read_text())
     assert row['session_id'] == values['session'].strip() and row['status'] == 'error'
     assert 'not found' not in Path(values['log'].strip()).read_text()
+
+
+@pytest.mark.parametrize('stream', [True, False])
+def test_universal_json(tmp_path, provider, stream):
+    url, requests = provider
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{url}"\n[llm.streaming]\nenabled={str(stream).lower()}')
+    result = cli(tmp_path, '--max-steps', '2', 'Hi JSONONLY')
+    assert 'Answer: Hi JSONONLY' in result.stdout and len(requests) == 1
+    assert bool(requests[0].get('stream')) == stream
+
+
+def test_missing_endpoint(tmp_path):
+    (tmp_path / 'config.toml').write_text('[llm]\nprovider="universal"')
+    result = cli(tmp_path, 'Hi')
+    assert result.returncode and 'LLM_BASE_URL' in result.stderr and 'Traceback' not in result.stderr
+
+
+def test_provider_env(tmp_path, monkeypatch):
+    import app.config as config
+    monkeypatch.setattr(config, '_HOME', tmp_path / 'home')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('APP_ENV', 'dev')
+    monkeypatch.setenv('LLM_BASE_URL', 'http://localhost:8000/v1')
+    monkeypatch.setenv('LLM_API_KEY', 'local')
+    monkeypatch.setenv('OPENAI_API_KEY', 'vendor')
+    for attr in ('LLM_MODEL_OVERRIDE', 'LLM_MODEL'):
+        # Record absence too: dotenv writes directly into os.environ.
+        monkeypatch.setenv(attr, '')
+        monkeypatch.delenv(attr, raising=False)
+    monkeypatch.setenv('SHSCODE_PROFILE', 'test')
+    for path, name in [(tmp_path, 'project'), (config._HOME, 'home'), (config._HOME/'profiles/test', 'profile')]:
+        path.mkdir(parents=True, exist_ok=True)
+        (path/'.env').write_text(f'LLM_MODEL={name}')
+    (tmp_path/'config.toml').write_text('[llm]\nbase_url="http://old"\napi_key="old"')
+    llm = config.Config().llm
+    assert (llm.provider, llm.base_url, llm.api_key, llm.model) == (
+        'universal', 'http://localhost:8000/v1', 'local', 'profile')
+
+
+def test_gguf_cold_load(monkeypatch):
+    from app.llm import offline_router as router
+    monkeypatch.setattr(router, '_GGUF_CACHE', {})
+    monkeypatch.setattr(router, '_load_gguf', lambda *args: object())
+    a = router.GGUFRouter('test.gguf')
+    b = router.GGUFRouter('test.gguf')
+    assert a.llm is b.llm
+    a.release()
+    b.release()
+
+
+def test_migration_workspace(tmp_workspace, monkeypatch):
+    pytest.importorskip('alembic')
+    from alembic import command
+    from alembic.config import Config
+    import app.migrations
+    monkeypatch.delenv('SHSCODE_DB_URL', raising=False)
+    config = Config()
+    config.set_main_option('script_location', str(Path(app.migrations.__file__).parent))
+    sessions = tmp_workspace / '.sessions'
+    sessions.mkdir()
+    (sessions/'manusclaw.db').touch()
+    command.current(config)
+    assert config.get_main_option('sqlalchemy.url') == f'sqlite:///{sessions}/manusclaw.db'
+
+
+async def test_model_settings(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import app.config as config
+    from app.server.main import switch_model, ModelSwitchRequest
+    monkeypatch.setattr(config, '_HOME', tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config.Config, '_instance', config.Config())
+    cfg = config.Config.get()
+    assert (await switch_model(ModelSwitchRequest(model='alpha')))['switched']
+    assert config.Config().llm.model == cfg.llm.model == 'alpha'
+    monkeypatch.setattr(cfg, 'save_llm', lambda **kw: None)
+    with pytest.raises(HTTPException):
+        await switch_model(ModelSwitchRequest(model='beta'))
+    assert cfg.llm.model == 'alpha'

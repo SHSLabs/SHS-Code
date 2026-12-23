@@ -39,8 +39,7 @@ def _load_gguf_cached(model_path: str, n_ctx: int, n_gpu_layers: int):
     key = (str(model_path), int(n_ctx), int(n_gpu_layers))
     if key in _GGUF_CACHE:
         return _GGUF_CACHE[key]
-    llama = Llama(model_path=model_path, n_ctx=n_ctx,
-                  n_gpu_layers=n_gpu_layers, verbose=False)
+    llama = _load_gguf(model_path, n_ctx, n_gpu_layers)
     _GGUF_CACHE[key] = llama
     return llama
 
