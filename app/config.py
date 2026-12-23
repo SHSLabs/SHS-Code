@@ -96,19 +96,6 @@ class LLMConfig(BaseModel):
     fallback:       LLMFallbackConfig  = Field(default_factory=LLMFallbackConfig)
     rate_limit:     LLMRateLimitConfig = Field(default_factory=LLMRateLimitConfig)
 
-    @model_validator(mode="after")
-    def _coerce_provider(self) -> "LLMConfig":
-        safe = {"mock", "ollama", "lmstudio", "openai-compat", "universal", "gguf", "huggingface", "hf", ""}
-        # FIX: Only silently coerce to mock if provider is NOT a known real provider.
-        # Previously, valid providers like "openai", "anthropic" were silently
-        # changed to "mock" when no API key was present in the config file,
-        # even though environment variables might provide keys later.
-        # Now we only coerce truly unknown/empty providers.
-        known_providers = {"openai", "anthropic", "google", "gemini", "mistral", "bedrock"}
-        if self.provider not in safe and self.provider not in known_providers and not self.api_key and not self.base_url:
-            self.provider = "mock"
-        return self
-
 
 class BrowserConfig(BaseModel):
     headless:           bool = True
@@ -468,6 +455,27 @@ class Config:
         _HOME.mkdir(parents=True, exist_ok=True)
         return _HOME / "config.yaml"
 
+    def llm_candidate(self, *, provider=None, model=None, base_url=None, api_key=None) -> AppConfig:
+        """Stage a switch without carrying connection settings across providers."""
+        candidate = self._data.model_copy(deep=True)
+        llm = candidate.llm
+        if provider and provider.strip().lower() != llm.provider:
+            llm.provider = provider.strip().lower()
+            llm.base_url = None
+            llm.api_key = self._vendor_key(llm.provider, None)
+            llm.extra_headers = {}
+            llm.extra_api_keys = []
+        if base_url is not None and base_url.strip() != llm.base_url:
+            llm.base_url = base_url.strip() or None
+            llm.api_key = None
+            llm.extra_headers = {}
+            llm.extra_api_keys = []
+        if api_key is not None:
+            llm.api_key = api_key.strip() or None
+        if model is not None:
+            llm.model = model.strip()
+        return candidate
+
     def save_llm(self, persist: bool = True, *, candidate: Optional[LLMConfig] = None) -> Optional[Path]:
         """Persist the current live LLM settings (provider/model/key/rate limit).
         Returns the written path or None on failure. Secrets are written with
@@ -485,6 +493,8 @@ class Config:
                 "model": llm.model,
                 "base_url": llm.base_url,
                 "api_key": llm.api_key,
+                "extra_headers": llm.extra_headers,
+                "extra_api_keys": llm.extra_api_keys,
                 "max_tokens": llm.max_tokens,
                 "temperature": llm.temperature,
                 "timeout": llm.timeout,
@@ -607,11 +617,7 @@ class Config:
         if cfg.llm.provider in ('mock', '') and 'provider' not in raw.get('llm', {}):
             cfg.llm.provider = ('universal' if cfg.llm.base_url else self._detect_provider()) or 'mock'
         cfg.llm.provider = cfg.llm.provider.strip().lower()
-        vendor = 'google' if cfg.llm.provider == 'gemini' else cfg.llm.provider
-        vendor_key = os.getenv(f'{vendor.upper()}_API_KEY') if vendor in (
-            'google', 'openai', 'anthropic', 'mistral', 'groq', 'openrouter', 'together') else None
-        if cfg.llm.base_url and 'integrate.api.nvidia.com' in cfg.llm.base_url:
-            vendor_key = os.getenv('NVIDIA_API_KEY')
+        vendor_key = self._vendor_key(cfg.llm.provider, cfg.llm.base_url)
         cfg.llm.api_key = os.getenv('LLM_API_KEY') or vendor_key or cfg.llm.api_key
 
         # Model override: CLI flag wins; standard LLM_MODEL env var also
@@ -768,6 +774,11 @@ class Config:
                         if not (isinstance(v, list) and not v)
                     }
                     if data:
+                        # Headers belong to one endpoint. A persisted empty
+                        # mapping must override the project's header values.
+                        layer = data.get('llm')
+                        if isinstance(layer, dict) and 'extra_headers' in layer and 'llm' in merged:
+                            merged['llm'].pop('extra_headers', None)
                         merged = _deep_merge(merged, data)
                         # v4.3.0 provenance: remember the highest-priority
                         # layer that defines top-level max_steps (later
@@ -779,6 +790,16 @@ class Config:
             except Exception as e:
                 raise ConfigError(f"Failed to parse {p}: {e}") from e
         return merged
+
+    @staticmethod
+    def _vendor_key(provider: str, base_url: Optional[str]) -> Optional[str]:
+        from urllib.parse import urlsplit
+        vendor = 'google' if provider == 'gemini' else provider
+        if base_url and urlsplit(base_url).hostname == 'integrate.api.nvidia.com':
+            return os.getenv('NVIDIA_API_KEY')
+        if vendor in ('google', 'openai', 'anthropic', 'mistral', 'groq', 'openrouter', 'together'):
+            return os.getenv(f'{vendor.upper()}_API_KEY')
+        return None
 
     @staticmethod
     def _detect_provider() -> Optional[str]:

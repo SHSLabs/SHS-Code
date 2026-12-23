@@ -211,15 +211,15 @@ class ProviderRegistry:
             llm.provider = "huggingface"
             llm.base_url = e.get("base_url") or None
 
-        llm.api_key = e.get("api_key") or llm.api_key
+        llm.api_key = e.get('api_key') or None
+        llm.extra_api_keys = []
         if e.get("model"):
             llm.model = e["model"]
         llm.max_tokens = e.get("max_tokens", llm.max_tokens)
         llm.temperature = e.get("temperature", llm.temperature)
         llm.timeout = e.get("timeout_s", llm.timeout)
         llm.max_retries = e.get("max_retries", llm.max_retries)
-        if e.get("headers"):
-            llm.extra_headers = dict(e["headers"])
+        llm.extra_headers = dict(e.get('headers') or {})
         # Per-provider custom rate limit (spec §6/§7): entry rpm > 0 overrides
         # the global [llm.rate_limit].rpm for this provider; entry rpm 0
         # restores the global baseline. Provider DEFAULTS (e.g. NIM 40) are

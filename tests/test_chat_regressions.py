@@ -247,6 +247,52 @@ async def test_model_settings(tmp_path, monkeypatch):
     assert cfg.llm.model == 'alpha'
 
 
+async def test_provider_change_drops_previous_endpoint(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import app.config as config
+    from app.server.main import switch_model, ModelSwitchRequest
+    monkeypatch.setattr(config, '_HOME', tmp_path / 'home')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('APP_ENV', 'dev')
+    (tmp_path/'config.toml').write_text('[llm]\nprovider="universal"\nbase_url="http://localhost:4567"\n'
+        'api_key="test"\nextra_api_keys=["other"]\nextra_headers={Custom="local"}')
+    cfg = config.Config()
+    monkeypatch.setattr(config.Config, '_instance', cfg)
+    with pytest.raises(HTTPException, match='no-such-backend'):
+        await switch_model(ModelSwitchRequest(provider='no-such-backend'))
+    assert cfg.llm.provider == 'universal'
+    await switch_model(ModelSwitchRequest(provider='ollama', model='llama'))
+    for llm in [cfg.llm, config.Config().llm]:
+        assert not any((llm.base_url, llm.api_key, llm.extra_api_keys, llm.extra_headers))
+
+
+def test_cli_model_save_failure(tmp_path, provider):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmodel="old"')
+    (tmp_path / '.shscode' / 'config.tmp').mkdir(parents=True)
+    result = cli(tmp_path, stdin='/model new\nHi\n/exit\n')
+    assert 'could not save' in result.stdout.lower()
+    assert provider[1][-1]['model'] == 'old'
+
+
+def test_unknown_provider_cli(tmp_path):
+    (tmp_path / 'config.toml').write_text('[llm]\nprovider="no-such-backend"')
+    result = cli(tmp_path, 'Hi')
+    assert result.returncode and 'no-such-backend' in result.stderr
+
+
+def test_registered_provider_switch(tmp_path, provider):
+    url, requests = provider
+    (tmp_path / 'config.toml').write_text('[llm]\nprovider="universal"\nbase_url="http://localhost:1"\n'
+        'api_key="old"\nextra_api_keys=["other"]\nextra_headers={Custom="local"}')
+    result = cli(tmp_path, stdin=f'/provider add local openai-compat {url} new\n/provider local\nHi\n/exit\n')
+    assert 'Answer: Hi' in result.stdout and requests[-1]['model'] == 'new'
+    import yaml
+    llm = yaml.safe_load((tmp_path/'.shscode/config.yaml').read_text())['llm']
+    assert not any(llm.get(k) for k in ('api_key', 'extra_api_keys', 'extra_headers'))
+    assert 'Answer: Hello' in cli(tmp_path, 'Hello').stdout
+
+
 async def test_terminate_reply_belongs_to_current_turn(tmp_workspace, monkeypatch):
     from app.agent.shscode import SHSCode
     from app.schema import AgentState, Message, Function, ToolCall

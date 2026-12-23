@@ -772,9 +772,7 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
         if agent is None or not hasattr(agent, "llm"):
             return "No agent active."
         if arg:
-            info = await agent.llm.switch(model=arg.strip())
-            from app.config import Config
-            Config.get().save_llm()
+            info = await agent.llm.switch(model=arg.strip(), persist=True)
             return (f"Model switched to {info['model']}.\n"
                     f"Context, memory, task state and files are all preserved —\n"
                     f"the model is only the reasoning engine (spec §4).")
@@ -881,19 +879,16 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
                         f"or one of: {', '.join(sorted(built_in))}")
             if agent is None or not hasattr(agent, "llm"):
                 return "No agent active."
-            info = await agent.llm.switch(provider=name, model=model)
+            info = await agent.llm.switch(provider=name, model=model, persist=True)
         else:
             if agent is None or not hasattr(agent, "llm"):
                 return "No agent active."
-            cfg = Config.get()
-            reg.provider_overlay(name, cfg)
-            info = await agent.llm.switch(provider=cfg.llm.provider,
-                                          model=model or cfg.llm.model,
-                                          base_url=cfg.llm.base_url,
-                                          api_key=cfg.llm.api_key)
-            if entry.get("rpm"):
-                cfg.llm.rate_limit.rpm = int(entry["rpm"])
-        Config.get().save_llm()
+            candidate = Config.get().llm_candidate()
+            if not reg.provider_overlay(name, candidate):
+                return f"Provider '{name}' is disabled."
+            if model:
+                candidate.llm.model = model
+            info = await agent.llm.switch(provider=candidate.llm.provider, candidate=candidate, persist=True)
         return (f"Provider switched to {info['provider']} / {info['model']}\n"
                 f"Context, memory and task progress fully preserved (spec §4/§17).")
 

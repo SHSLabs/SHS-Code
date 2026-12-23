@@ -1148,12 +1148,10 @@ async def switch_model(req: ModelSwitchRequest):
     from app.config import Config
     from app.llm.llm import LLM
     cfg = Config.get()
-    candidate = cfg._data.model_copy(deep=True)
     changes = {k: v.strip() for k, v in req.model_dump(exclude_none=True).items() if v.strip()}
     if not changes:
         raise HTTPException(400, 'Supply a model or provider setting.')
-    for key, value in changes.items():
-        setattr(candidate.llm, key, value.lower() if key == 'provider' else value)
+    candidate = cfg.llm_candidate(**changes)
     try:
         probe = LLM(cfg=candidate)
     except (ValueError, ImportError, OSError) as exc:

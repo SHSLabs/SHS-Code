@@ -887,33 +887,31 @@ class LLM:
     async def switch(self, provider: Optional[str] = None, model: Optional[str] = None,
                      base_url: Optional[str] = ..., api_key: Optional[str] = ...,
                      max_tokens: Optional[int] = None,
-                     temperature: Optional[float] = None) -> dict[str, Any]:
+                     temperature: Optional[float] = None, *, persist: bool = False,
+                     candidate=None) -> dict[str, Any]:
         """Switch provider/model/base_url live. Rebuilds the backend and
         credential pool; token budget and all caller-side state are preserved.
         Args use `...` sentinel so omitted fields keep their current value."""
         cfg = Config.get()
-        candidate = cfg._data.model_copy(deep=True)
+        if candidate is None:
+            candidate = cfg.llm_candidate(provider=provider, model=model,
+                base_url=None if base_url is ... else base_url,
+                api_key=None if api_key is ... else api_key)
         llmc = candidate.llm
-        if provider is not None and provider is not ...:
-            llmc.provider = provider.strip().lower()
-        if model is not None and model is not ...:
-            llmc.model = model.strip()
-        if base_url is not ... and base_url is not None:
-            llmc.base_url = base_url.strip()
-        if api_key is not ... and api_key is not None:
-            llmc.api_key = api_key.strip()
         if max_tokens is not None:
             llmc.max_tokens = max_tokens
         if temperature is not None:
             llmc.temperature = temperature
 
-        backend = self._build_backend(candidate)
-        pool = self._build_pool(candidate)
+        replacement = LLM(cfg=candidate)
+        if persist and not cfg.save_llm(candidate=llmc):
+            await replacement.cleanup_backend()
+            raise OSError('Could not save model settings. Check the active config file.')
         await self.cleanup_backend()
         cfg._data.llm = llmc
-        self._backend = backend
+        self._backend = replacement._backend
         self._backend_closed = False
-        self._pool = pool
+        self._pool = replacement._pool
         self._max_retries = max(1, int(llmc.max_retries or MAX_RETRIES))
         self._provider = (llmc.provider or "").lower()
         self._model = llmc.model or ""
@@ -1042,6 +1040,11 @@ class LLM:
         if provider == "mock":
             logger.info("Using MockLLM")
             return MockLLM()
+        if cfg.llm.base_url:
+            from urllib.parse import urlsplit
+            endpoint = urlsplit(cfg.llm.base_url)
+            if endpoint.scheme not in ('http', 'https') or not endpoint.hostname:
+                raise ValueError('Set llm.base_url to an HTTP or HTTPS endpoint.')
         # FIX: Wire in offline/local routers
         if provider == "gguf":
             from app.llm.offline_router import GGUFRouter
