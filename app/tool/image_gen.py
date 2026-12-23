@@ -1,6 +1,9 @@
 from __future__ import annotations
-"""Image generation tool — uses FAL.ai or falls back to a descriptive mock."""
+"""Image generation through FAL.ai."""
 import os
+from pathlib import Path
+from uuid import uuid4
+from app.config import Config
 from app.tool.base import BaseTool
 from app.schema import ToolResult
 
@@ -8,8 +11,8 @@ from app.schema import ToolResult
 class ImageGenerationTool(BaseTool):
     name = "image_generate"
     description = (
-        "Generate an image from a text prompt. Uses FAL.ai if FAL_KEY is set, "
-        "otherwise returns a descriptive mock. Saves image to workspace/images/."
+        "Generate an image from a text prompt using FAL.ai. Requires FAL_KEY. "
+        "Saves the image in the workspace's images directory."
     )
     parameters = {
         "type": "object",
@@ -25,38 +28,37 @@ class ImageGenerationTool(BaseTool):
         fal_key = os.getenv("FAL_KEY", "")
         if fal_key:
             return await self._real_generate(prompt, size, model, fal_key)
-        return self._mock_generate(prompt, size)
+        return ToolResult(error="Image generation requires FAL_KEY. Configure the Images connection first.")
 
     async def _real_generate(self, prompt: str, size: str, model: str, api_key: str) -> ToolResult:
         try:
             import aiohttp
-            from pathlib import Path
             w, h = (size.split("x") + ["1024", "1024"])[:2]
             payload = {"prompt": prompt, "image_size": {"width": int(w), "height": int(h)}}
             headers = {"Authorization": f"Key {api_key}", "Content-Type": "application/json"}
             async with aiohttp.ClientSession() as s:
                 async with s.post(f"https://fal.run/{model}", json=payload, headers=headers) as r:
+                    r.raise_for_status()
                     data = await r.json()
             url = (data.get("images") or [{}])[0].get("url", "")
             if url:
-                out_dir = Path("workspace/images")
+                out_dir = Path(Config.get().workspace_dir) / 'images'
+                if out_dir.is_symlink():
+                    return ToolResult(error='Choose a workspace with a regular images directory.')
                 out_dir.mkdir(parents=True, exist_ok=True)
-                slug = prompt[:30].replace(" ", "_").lower()
-                fname = out_dir / f"{slug}.png"
                 async with aiohttp.ClientSession() as s:
                     async with s.get(url) as r:
-                        fname.write_bytes(await r.read())
+                        r.raise_for_status()
+                        suffix = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp'}.get(r.content_type)
+                        if not suffix:
+                            return ToolResult(error='FAL returned an unsupported image type.')
+                        fname = out_dir / f'{uuid4().hex}{suffix}'
+                        image = await r.read()
+                        if not image:
+                            return ToolResult(error='FAL returned an empty image.')
+                        with fname.open('xb') as out:
+                            out.write(image)
                 return ToolResult(output=f"Image saved to {fname}\nURL: {url}")
             return ToolResult(error="FAL returned no image URL")
         except Exception as e:
             return ToolResult(error=f"Image generation error: {e}")
-
-    def _mock_generate(self, prompt: str, size: str) -> ToolResult:
-        return ToolResult(
-            output=(
-                f"[MockImageGen] Would generate:\n"
-                f"  Prompt: {prompt}\n"
-                f"  Size: {size}\n"
-                f"  Set FAL_KEY for real generation via FAL.ai"
-            )
-        )

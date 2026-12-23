@@ -11,8 +11,7 @@ Actions:
     - ``search(query)`` — Search emails
     - ``reply(message_id, body)`` — Reply to a specific email
 
-Requires Google API credentials for full functionality. Falls back to stub
-mode when credentials are not available.
+Requires Google API credentials. Unconfigured requests return a tool error.
 """
 from __future__ import annotations
 
@@ -51,7 +50,7 @@ class EmailTool(BaseTool):
     """Agent tool for email operations.
 
     Supports sending, reading, searching, and replying to emails via the
-    Gmail API. Operates in stub mode when credentials are not configured.
+    Gmail API.
 
     Tool name: ``email``
     """
@@ -60,7 +59,7 @@ class EmailTool(BaseTool):
     description: str = (
         "Send, read, search, and reply to emails. "
         "Actions: send(to, subject, body), read(label, max), search(query), reply(message_id, body). "
-        "Requires Gmail API credentials; operates in stub mode without them."
+        "Requires Gmail API credentials."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -107,7 +106,7 @@ class EmailTool(BaseTool):
         self._stub_mode: bool = not self._is_configured()
 
         if self._stub_mode:
-            logger.info("[EmailTool] Operating in stub mode — no Gmail credentials")
+            logger.info("[EmailTool] Gmail is not configured")
 
     @property
     def is_stub(self) -> bool:
@@ -165,7 +164,7 @@ class EmailTool(BaseTool):
         action = kwargs.get("action", "")
 
         if self._stub_mode:
-            return self._stub_execute(action, kwargs)
+            return ToolResult(error="Gmail unavailable. Configure GOOGLE_APPLICATION_CREDENTIALS and a delegated GMAIL_USER_ADDRESS, and install the Google API client.")
 
         try:
             handler = {
@@ -187,53 +186,6 @@ class EmailTool(BaseTool):
         except Exception as exc:
             logger.error(f"[EmailTool] Error: {exc}")
             return ToolResult(error=str(exc))
-
-    # ─── Stub Mode ─────────────────────────────────────────────────────────
-
-    def _stub_execute(self, action: str, kwargs: dict[str, Any]) -> ToolResult:
-        """Execute in stub mode — logs what would happen."""
-        if action == "send":
-            to = kwargs.get("to", "?")
-            subject = kwargs.get("subject", "?")
-            body = kwargs.get("body", "?")[:100]
-            output = (
-                f"[stub] Would send email:\n"
-                f"  To: {to}\n"
-                f"  Subject: {subject}\n"
-                f"  Body: {body}…"
-            )
-            logger.info(f"[EmailTool:stub] send to={to}, subject={subject}")
-
-        elif action == "read":
-            label = kwargs.get("label", "INBOX")
-            max_results = kwargs.get("max", 10)
-            output = (
-                f"[stub] Would read up to {max_results} emails from label '{label}'.\n"
-                f"  Configure GOOGLE_APPLICATION_CREDENTIALS to enable."
-            )
-            logger.info(f"[EmailTool:stub] read label={label}, max={max_results}")
-
-        elif action == "search":
-            query = kwargs.get("query", "")
-            output = (
-                f"[stub] Would search emails with query: {query}\n"
-                f"  Configure GOOGLE_APPLICATION_CREDENTIALS to enable."
-            )
-            logger.info(f"[EmailTool:stub] search query={query}")
-
-        elif action == "reply":
-            message_id = kwargs.get("message_id", "?")
-            body_preview = kwargs.get("body", "")[:100]
-            output = (
-                f"[stub] Would reply to message {message_id}:\n"
-                f"  Body: {body_preview}…"
-            )
-            logger.info(f"[EmailTool:stub] reply to={message_id}")
-
-        else:
-            return ToolResult(error=f"Unknown action: {action}")
-
-        return ToolResult(output=output)
 
     # ─── Action: Send ────────────────────────────────────────────────────────
 

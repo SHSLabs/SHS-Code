@@ -8,6 +8,14 @@ from app.automation import email_tool, gmail
 
 
 @pytest.mark.asyncio
+async def test_unconfigured_email_returns_error(monkeypatch):
+    monkeypatch.setattr(email_tool, '_CREDENTIALS_PATH', '')
+    monkeypatch.setattr(email_tool, '_SERVICE_ACCOUNT_JSON', '')
+    result = await email_tool.EmailTool().execute(action='send', to='user@example.invalid')
+    assert 'GOOGLE_APPLICATION_CREDENTIALS' in result.error and not result.output
+
+
+@pytest.mark.asyncio
 async def test_delegated_mailbox(monkeypatch):
     subject = 'user@example.invalid'
     account, api = Mock(), Mock()
