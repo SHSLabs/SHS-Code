@@ -114,6 +114,68 @@ def test_model_hooks(monkeypatch):
     assert len(calls) == len(closed) == 2
 
 
+def test_model_hook_timeout_and_isolation(monkeypatch):
+    from app.config import Config
+    from app.llm.llm import LLM, ask_llm
+    from app.security.base import SecurityRisk
+    from app.security.llm_analyzer import LLMSecurityAnalyzer
+
+    previous = Config.get().llm.model_dump()
+    models, closed = [], []
+
+    class WaitingBackend:
+        def __init__(self, cfg):
+            models.append(cfg.llm.model)
+
+        async def chat(self, messages, tools=None, **kwargs):
+            await asyncio.Event().wait()
+
+        async def cleanup(self):
+            closed.append(True)
+
+    monkeypatch.setattr(LLM, '_build_backend', lambda self, cfg: WaitingBackend(cfg))
+    with pytest.raises(TimeoutError):
+        ask_llm('system', 'test', model='temporary-model', timeout_s=0.05)
+    risk = LLMSecurityAnalyzer(timeout_s=0.05, fallback_risk=SecurityRisk.MEDIUM).analyze('sample')
+    assert risk.risk == SecurityRisk.MEDIUM and risk.detector_id == 'llm:call_error'
+    assert risk.extras['exception_type'] == 'TimeoutError'
+    assert models == ['temporary-model', previous['model']] and closed == [True, True]
+    assert Config.get().llm.model_dump() == previous
+
+
+@pytest.mark.asyncio
+async def test_shared_gguf_context_after_cancellation(monkeypatch):
+    import threading
+    from app.llm import offline_router as router
+
+    entered, release, second = threading.Event(), threading.Event(), threading.Event()
+
+    class Model:
+        def create_chat_completion(self, messages, **kwargs):
+            if messages[0]['content'] == 'first':
+                entered.set()
+                assert release.wait(10)
+            else:
+                second.set()
+            return {'choices': [{'message': {'content': 'done'}}]}
+
+    monkeypatch.setattr(router, '_load_gguf', lambda *args: Model())
+    a, b = (router.GGUFRouter('shared.gguf') for _ in range(2))
+    assert a.llm is b.llm
+    task = asyncio.create_task(a.chat([{'content': 'first'}]))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        other = asyncio.create_task(b.chat([{'content': 'second'}]))
+        assert not await asyncio.to_thread(second.wait, 0.1)
+    finally:
+        release.set()
+    assert (await asyncio.wait_for(other, 5))['choices'][0]['message']['content'] == 'done'
+    assert second.is_set()
+
+
 def test_schema_migration_round_trip(tmp_path, monkeypatch):
     pytest.importorskip('alembic')
     database = tmp_path / 'migration.sqlite'

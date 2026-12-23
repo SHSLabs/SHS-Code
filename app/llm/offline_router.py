@@ -37,6 +37,9 @@ def _load_gguf(model_path: str, n_ctx: int = 4096, n_gpu_layers: int = 0):
 class _SharedModel:
     def __init__(self, model_path: str, n_ctx: int, n_gpu_layers: int):
         self.llm = _load_gguf(model_path, n_ctx, n_gpu_layers)
+        # llama.cpp mutates a single inference context. All agents sharing this
+        # model must serialize calls, even across loops or cancelled turns.
+        self.inference = threading.Lock()
 
 
 _GGUF_CACHE = weakref.WeakValueDictionary()
@@ -97,10 +100,21 @@ class GGUFRouter:
         )
         if tools:
             kwargs["tools"] = tools
-        resp = await asyncio.to_thread(
-            self.llm.create_chat_completion,
-            **kwargs,
-        )
+        model = self._model
+        cancelled = threading.Event()
+
+        def complete():
+            # Cancelling an asyncio task cannot interrupt native code already
+            # executing in the worker. Keep the lock until that code returns.
+            with model.inference:
+                if not cancelled.is_set():
+                    return model.llm.create_chat_completion(**kwargs)
+
+        try:
+            resp = await asyncio.to_thread(complete)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         # If the model returned content instead of tool_calls, try to parse tool calls from text
         msg = resp.get("choices", [{}])[0].get("message", {})
         content = msg.get("content") or ""
@@ -113,15 +127,17 @@ class GGUFRouter:
 
     def stream(self, messages: List[dict], max_tokens: int = 2048,
                temperature: float = 0.7, **_) -> Iterator[str]:
-        for chunk in self.llm.create_chat_completion(
-            messages=messages,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            stream=True,
-        ):
-            delta = chunk["choices"][0]["delta"]
-            if "content" in delta:
-                yield delta["content"]
+        model = self._model
+        with model.inference:
+            for chunk in model.llm.create_chat_completion(
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                stream=True,
+            ):
+                delta = chunk["choices"][0]["delta"]
+                if "content" in delta:
+                    yield delta["content"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
