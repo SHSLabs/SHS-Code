@@ -1,6 +1,8 @@
 """Black-box the Android pipe protocol using the packaged guest or a local Python."""
 import argparse
 import base64
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -10,8 +12,9 @@ import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zipfile import ZipFile
 
-from base import CACHE, ANDROID, ROOT
+from base import CACHE, ANDROID, PAYLOAD, ROOT
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -57,23 +60,66 @@ class Provider(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({'choices': [{'message': msg, 'finish_reason': reason}]}).encode())
 
 
-def guest_command(tmp):
+def unpack_build(root):
+    """Install the verified local build into an empty directory, without the build cache."""
+    root.mkdir()
+    links = []
+    with ZipFile(ANDROID / 'app/build/outputs/apk/debug/app-debug.apk') as apk:
+        manifest = json.loads(apk.read('assets/runtime.json'))
+        for name in ('linux.shs', 'core.shs'):
+            source = (PAYLOAD / name).open('rb') if name == 'linux.shs' else io.BytesIO(apk.read('assets/' + name))
+            with source:
+                if hashlib.file_digest(source, 'sha256').hexdigest() != manifest[name]['sha256']:
+                    raise ValueError(f'{name} does not match the APK manifest')
+                source.seek(0)
+                with ZipFile(source) as archive:
+                    if len(archive.infolist()) != manifest[name]['entries']:
+                        raise ValueError(f'Unexpected entry count: {name}')
+                    for entry in archive.infolist():
+                        kind, path = entry.filename.split('/', 1)
+                        if set(path.split('/')) & {'', '.', '..'}:
+                            raise ValueError(entry.filename)
+                        target = root / path
+                        if kind == 'D':
+                            target.mkdir(exist_ok=True)
+                        elif kind == 'L':
+                            links.append((target, archive.read(entry).decode()))
+                        elif kind in ('X', 'F'):
+                            with archive.open(entry) as data, target.open('xb') as out:
+                                shutil.copyfileobj(data, out, 128 * 1024)
+                            if kind == 'X':
+                                target.chmod(target.stat().st_mode | 0o100)
+                        else:
+                            raise ValueError(entry.filename)
+                print('PASS digest and extraction:', name, manifest[name]['entries'], 'entries', flush=True)
+    # Absolute symlinks belong to the guest. Never write through one during extraction.
+    for target, destination in links:
+        target.symlink_to(destination)
+
+
+def guest_command(tmp, cold=False):
     host = CACHE / 'host/usr'
     qemu = host / 'bin/qemu-aarch64-static'
-    # A Gradle rebuild can replace the core while long emulated tests are running.
-    overlay = shutil.copytree(CACHE / 'overlay', tmp / 'overlay', ignore=shutil.ignore_patterns('__pycache__'))
-    (tmp / 'tmp').mkdir()
+    root = ROOT
+    extra = []
+    if cold:
+        root = tmp / 'linux'
+        unpack_build(root)
+    else:
+        # A Gradle rebuild can replace the core while long emulated tests are running.
+        overlay = shutil.copytree(CACHE / 'overlay', tmp / 'overlay', ignore=shutil.ignore_patterns('__pycache__'))
+        (tmp / 'tmp').mkdir()
+        extra = ['-b', f'{tmp}/tmp:/tmp', '-b', f'{overlay}/opt/shs:/opt/shs']
     # Recent PRoot translates statx (used by Git and Node on bind mounts).
     built = CACHE / 'proot-src/src/proot'
     proot = os.environ.get('SHS_HOST_PROOT', built if built.is_file() else host / 'bin/proot')
-    return [proot, '-0', '-q', qemu, '-r', ROOT, '-b', '/dev', '-b', '/proc', '-b', '/sys',
-            '-b', f'{tmp}/tmp:/tmp',
+    return [proot, '-0', '-q', qemu, '-r', root, '-b', '/dev', '-b', '/proc', '-b', '/sys', *extra,
             '-b', f'{tmp}/home:/home/shs', '-b', f'{tmp}/work:/workspace',
-            '-b', f'{overlay}/opt/shs:/opt/shs',
             '-w', '/workspace', '/usr/bin/env', '-i', 'HOME=/home/shs', 'USER=shs', 'LANG=C.UTF-8',
             'PATH=/opt/shs/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'SHELL=/bin/bash', 'TERM=xterm-256color',
             'PYTHONPATH=/opt/shs', 'SHSCODE_HOME=/home/shs/.shscode', 'SHSCODE_WORKSPACE=/workspace',
-            'PLAYWRIGHT_BROWSERS_PATH=/opt/browsers', 'OPENBLAS_NUM_THREADS=1', 'APP_ENV=prod', 'PYTHONDONTWRITEBYTECODE=1']
+            'PLAYWRIGHT_BROWSERS_PATH=/opt/browsers', 'OPENBLAS_NUM_THREADS=1', 'APP_ENV=prod',
+            'TMPDIR=/tmp' if cold else 'PYTHONDONTWRITEBYTECODE=1']
 
 
 def probe(p, work, port):
@@ -109,6 +155,25 @@ def probe(p, work, port):
         return panel, events
 
     exercised = set()
+    if port is None:
+        # Exercise the engine side of DeviceTest without a provider server or saved home.
+        send(provider='mock', model='offline-demo', key='', url='', steps=30, connections={})
+        ready = until('ready')[-1]
+        assert len(ready['commands']) == 56 and len(ready['programs']) == 17
+        send(op='test')
+        assert 'MockLLM' in until('idle')[0]['text']
+        send(op='run', mode='plan', prompt='Hello', agent='SHS Code', session='', files=[])
+        events = until('idle', 'allow')
+        assert any(e.get('kind') == 'approval' and 'python_execute' in e['text'] for e in events)
+        assert any(e['event'] == 'tool_end' and e['success'] and 'Hello from SHS Code!' in e['preview'] for e in events)
+        sid = next(e['id'] for e in events if e['event'] == 'session')
+        assert console('/version', sid)[0]['output'].startswith('SHS Code v')
+        send(op='terminal', text='uname -m\r')
+        until('terminal', contains='aarch64')
+        send(op='stop')
+        assert p.wait(45) == 0
+        print('PASS fresh ARM64 guest: diagnostic, Python approval and output, /version, uname -m and shutdown')
+        return
     send(provider='universal', model='probe-model', url=f'http://127.0.0.1:{port}/v1', steps=4, key='android-probe-test',
          connections={'TELEGRAM_BOT_TOKEN': 'inert-local-fixture'})
     ready = until('ready')[-1]
@@ -238,9 +303,12 @@ def probe(p, work, port):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--arm', action='store_true')
+    parser.add_argument('--cold', action='store_true', help='Extract the local APK core and linux.shs for a fresh ARM64 diagnostic or command')
     parser.add_argument('--gguf', type=Path, help='Copy an offline test model into the disposable guest workspace')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.cold and not args.arm:
+        parser.error('--cold requires --arm')
     CACHE.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as td:
         tmp = Path(td)
@@ -253,18 +321,22 @@ if __name__ == '__main__':
                    SHSCODE_WORKSPACE=str(work), PYTHONPATH=str(ANDROID.parent), APP_ENV='prod')
         if args.arm:
             env['LD_LIBRARY_PATH'] = str(CACHE / 'host/usr/lib/x86_64-linux-gnu')
-            command = guest_command(tmp) + (args.command or ['python3', '-P', '-u', '/opt/shs/bridge.py'])
+            command = guest_command(tmp, args.cold) + (args.command or ['python3', '-P', '-u', '/opt/shs/bridge.py'])
         else:
             command = [sys.executable, ANDROID / 'runtime/bridge.py']
         if args.command:
             sys.exit(subprocess.call(command, env=env, cwd=work))
-        server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        server = None
+        if not args.cold:
+            server = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
         p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=work, env=env, text=True)
         try:
-            probe(p, work, server.server_port)
+            probe(p, work, server.server_port if server else None)
         finally:
-            server.shutdown()
+            if server:
+                server.shutdown()
+                server.server_close()
             p.stdin.close()
             if p.poll() is None:
                 p.terminate()
