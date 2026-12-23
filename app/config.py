@@ -492,7 +492,9 @@ class Config:
                 "provider": llm.provider,
                 "model": llm.model,
                 "base_url": llm.base_url,
-                "api_key": llm.api_key,
+                # Never copy a key supplied by Android Keystore into YAML.
+                "api_key": None if os.getenv('SHSCODE_MOBILE_PROVIDER') and
+                    llm.api_key == os.getenv('LLM_API_KEY') else llm.api_key,
                 "extra_headers": llm.extra_headers,
                 "extra_api_keys": llm.extra_api_keys,
                 "max_tokens": llm.max_tokens,
@@ -626,6 +628,16 @@ class Config:
         model_override = os.getenv("LLM_MODEL_OVERRIDE", "") or os.getenv("LLM_MODEL", "")
         if model_override:
             cfg.llm.model = model_override
+
+        # A selected mobile account is one unit: project .env/config files
+        # must not redirect its credentials to a different endpoint.
+        if mobile := env.getenv('MOBILE_PROVIDER'):
+            cfg.llm.provider = mobile
+            cfg.workspace_dir = str(env.workspace_dir())
+            cfg.llm.base_url = os.environ.get('SHSCODE_MOBILE_URL') or None
+            cfg.llm.api_key = os.environ.get('LLM_API_KEY') or None
+            cfg.llm.extra_headers = {}
+            cfg.llm.extra_api_keys = []
 
         # v3.0.3: env-var-only universal setups had NO model set -> default
         # 'gpt-4o' 404s on NVIDIA NIM / vLLM etc. If the model is still the

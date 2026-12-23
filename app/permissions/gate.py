@@ -198,7 +198,14 @@ class PermissionGate:
         Returns True if approved, False if rejected.
         """
         import asyncio
+        from app.interaction import prompt_client
         from app.logger import logger
+        client = prompt_client.get()
+        if client is not None:
+            import json
+            # Show the entire request, including arguments beyond the CLI preview.
+            text = tool_name + '\n' + json.dumps(args, ensure_ascii=False, indent=2)
+            return await client('approval', text, 300) == 'allow'
         preview = description or f"{tool_name}({str(args)[:120]})"
         print(f"\n⏸  [PLAN MODE] Pending action requires approval:")
         print(f"   Tool: {tool_name}")

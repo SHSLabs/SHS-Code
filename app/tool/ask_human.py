@@ -10,7 +10,7 @@ from app.tool.base import BaseTool
 
 class AskHuman(BaseTool):
     name = "ask_human"
-    description = "Ask the user a question and wait for their response. Works in interactive (stdin) mode only."
+    description = "Ask the user a question and wait for their response in an interactive client."
     parameters = {
         "type": "object",
         "properties": {
@@ -21,6 +21,13 @@ class AskHuman(BaseTool):
     }
 
     async def execute(self, question: str, timeout: int = 120, **_: Any) -> ToolResult:
+        from app.interaction import prompt_client
+        client = prompt_client.get()
+        if client is not None:
+            answer = await client('question', question, timeout)
+            if answer is None:
+                return ToolResult(error='User cancelled input or the question timed out.')
+            return ToolResult(output=f'User said: {answer}')
         # FIX: Check if stdin is available (not a pipe/redirect/server mode)
         if not sys.stdin.isatty():
             return ToolResult(
