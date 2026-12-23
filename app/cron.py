@@ -277,26 +277,17 @@ class CronScheduler:
             if callback:
                 await callback(job, result)
 
-            # 2. Primary output target
-            if job.platform and job.channel_id:
+            # Each transport handles its own message length limits.
+            targets = job.all_output_targets
+            if targets:
                 from app.messaging.gateway import MessagingGateway
                 gw = MessagingGateway(use_router=True)
-                await gw.send(job.platform, job.channel_id,
-                              f"[Cron: {job.name}]\n{result[:3000]}")
-
-            # 3. Additional output targets
-            for platform, channel_id in job.all_output_targets:
-                if platform == job.platform and channel_id == job.channel_id:
-                    continue  # Already sent to primary
-                try:
-                    from app.messaging.gateway import MessagingGateway
-                    target_gw = MessagingGateway(use_router=True)
-                    await target_gw.send(platform, channel_id,
-                                  f"[Cron: {job.name}]\n{result[:3000]}")
-                except Exception as e:
-                    logger.warning(
-                        f"[Cron] Failed to send to {platform}:{channel_id}: {e}"
-                    )
+                message = f"[Cron: {job.name}]\n{result}"
+                for platform, channel_id in dict.fromkeys(targets):
+                    try:
+                        await gw.send(platform, channel_id, message)
+                    except Exception as e:
+                        logger.warning(f"[Cron] Failed to send to {platform}:{channel_id}: {e}")
 
             # 4. Webhook delivery
             if job.webhook_url:
@@ -347,7 +338,7 @@ class CronScheduler:
                 "job_id": job.job_id,
                 "name": job.name,
                 "cron_expr": job.cron_expr,
-                "result": result[:3000],
+                "result": result,
                 "run_count": job.run_count,
                 "timestamp": time.time(),
             }

@@ -154,3 +154,36 @@ def test_scheduler_register_webhook_handler(tmp_path, monkeypatch):
     handler = lambda job, result: None
     scheduler.register_webhook_handler("job-1", handler)
     assert "job-1" in scheduler._webhook_handlers
+
+
+async def test_complete_cron_delivery(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from app.messaging.gateway import MessagingGateway
+    from app.agent import shscode
+
+    monkeypatch.setenv('SHSCODE_CRON_FILE', str(tmp_path / 'jobs.yaml'))
+    text = 'a' * 5120 + ' বাংলা'
+    agent = AsyncMock()
+    agent.run.return_value = text
+    monkeypatch.setattr(shscode, 'SHSCode', lambda: agent)
+    send = AsyncMock()
+    monkeypatch.setattr(MessagingGateway, 'send', send)
+    deliveries = []
+
+    async def webhook(request):
+        deliveries.append((await request.json())['result'])
+        return web.json_response({})
+
+    app = web.Application()
+    app.router.add_post('/', webhook)
+    scheduler = CronScheduler()
+    async with TestServer(app) as server:
+        job = scheduler.add_job('j', 'Results', '* * * * *', 'go', 'telegram', '123',
+                                ['slack:room'], str(server.make_url('/')))
+        await scheduler._run_job(job, None)
+    assert [c.args[:2] for c in send.await_args_list] == [('telegram', '123'), ('slack', 'room')]
+    assert [len(c.args[2]) for c in send.await_args_list] == [len('[Cron: Results]\n' + text)] * 2
+    assert all(c.args[2].endswith(text) for c in send.await_args_list)
+    assert deliveries == [text]
