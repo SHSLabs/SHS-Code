@@ -194,6 +194,39 @@ def test_conversation_verbs_are_whole_words():
     assert classify_request('Can you read README.md?') == 'task'
 
 
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='Unix daemon')
+def test_failed_detached_start(tmp_path, monkeypatch):
+    import app.daemon as daemon
+    monkeypatch.setattr(daemon, 'RUNS_DIR', tmp_path)
+    monkeypatch.setenv('SHSCODE_PYTHON', str(tmp_path/'missing'))
+    with pytest.raises(OSError, match='missing'):
+        daemon.start_detached_run(['-m', 'app', 'Hi'], run_id='run-1')
+    assert daemon.get_run('run-1')['status'] == 'error'
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='Unix daemon')
+def test_detached_literal_help(tmp_path, provider):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmax_retries=1')
+    result = cli(tmp_path, '--detach', '--', 'help')
+    assert 'Detached run started' in result.stdout
+    registry = next((tmp_path/'.shscode/runs').glob('*/run.json'))
+    attached = cli(tmp_path, '--attach', registry.parent.name)
+    assert attached.returncode == 0 and 'Answer: help' in attached.stdout
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='Unix daemon')
+def test_detached_setup_error(tmp_path):
+    import sqlite3
+    (tmp_path/'config.toml').write_text('[llm]\nprovider="universal"')
+    result = cli(tmp_path, '--detach', 'Hi')
+    registry = next((tmp_path/'.shscode/runs').glob('*/run.json'))
+    attached = cli(tmp_path, '--attach', registry.parent.name)
+    assert 'LLM_BASE_URL' in attached.stdout and attached.returncode == 1, result.stdout
+    with sqlite3.connect(tmp_path/'workspace/.sessions/shscode.db') as db:
+        assert db.execute('SELECT state FROM sessions').fetchone() == ('error',)
+
+
 @pytest.mark.parametrize('marker,reason', [
     ('CUTSTREAM', 'incomplete'), ('STREAMERROR', 'generation failed'),
     ('BADFRAME', 'malformed'), ('JSONONLY CAPPED', 'incomplete'),

@@ -2320,6 +2320,17 @@ async def _run_prompt(agent, prompt: str, skin: dict, runtime: dict) -> None:
 # Entry point
 # ──────────────────────────────────────────────────────────────────────────────
 
+async def _close_failed_launch(session_id: str, error: str) -> None:
+    from app.db.session import SessionDB
+    db = SessionDB()
+    try:
+        row = await db.get_session(session_id)
+        if row and row['state'] == 'running':
+            await db.close_session(session_id, state='error', error=error)
+    finally:
+        db.close()
+
+
 def main() -> None:
     from app.exceptions import ConfigError
     try:
@@ -2328,7 +2339,10 @@ def main() -> None:
         print(f'SHS Code: {exc}', file=sys.stderr)
         run_id = os.environ.get('SHSCODE_DETACHED_RUN_ID')
         if run_id:
-            from app.daemon import update_run
+            from app.daemon import get_run, update_run
+            row = get_run(run_id)
+            if row and row.get('session_id'):
+                asyncio.run(_close_failed_launch(row['session_id'], str(exc)))
             update_run(run_id, status='error')
         raise SystemExit(2) from None
 
@@ -2404,7 +2418,10 @@ def _main() -> None:
     if args.prompt:
         # Single-shot mode: SHSCode "do something"
         prompt_text = " ".join(args.prompt)
-        if prompt_text.strip().lower() in ("--help", "-h", "help", "?") or _contains_help_flag(prompt_text):
+        # After the option terminator all text is literal, including the
+        # prompt forwarded by a detached CLI or server launch.
+        if '--' not in sys.argv[1:] and (
+                prompt_text.strip().lower() in ("--help", "-h", "help", "?") or _contains_help_flag(prompt_text)):
             # Mirror argparse --help: print usage without starting an agent.
             # Detected anywhere ("SHSCode deploy --help", "SHSCode --help deploy").
             parser.print_help()
@@ -2424,16 +2441,15 @@ def _main() -> None:
                     if args.session or args.continue_last:
                         row = await (db.get_session(args.session) if args.session else db.latest_session())
                         if row:
-                            return row['id']
+                            return row['id'], False
                         if args.session:
                             raise ValueError(f'Session {args.session} not found.')
-                    return await db.create_session(prompt_text)
+                    return await db.create_session(prompt_text), True
                 finally:
                     db.close()
 
-            session_id = asyncio.run(detached_session())
+            session_id, created = asyncio.run(detached_session())
             daemon_argv = ["-m", "app"]
-            daemon_argv += args.prompt
             if args.model:
                 daemon_argv += ["--model", args.model]
             if args.profile:
@@ -2442,10 +2458,15 @@ def _main() -> None:
                 daemon_argv += ["--max-steps", str(args.max_steps)]
             if args.no_color:
                 daemon_argv += ["--no-color"]
-            daemon_argv += ["--session", session_id]
-            info = start_detached_run(
-                daemon_argv, run_id=run_id, session_id=session_id,
-                prompt=prompt_text, detached_by="cli", cwd=os.getcwd())
+            daemon_argv += ["--session", session_id, '--', prompt_text]
+            try:
+                info = start_detached_run(
+                    daemon_argv, run_id=run_id, session_id=session_id,
+                    prompt=prompt_text, detached_by="cli", cwd=os.getcwd())
+            except OSError as exc:
+                if created:
+                    asyncio.run(_close_failed_launch(session_id, str(exc)))
+                raise
             print(f"Detached run started:  {info['run_id']}")
             print(f"  session:   {session_id}")
             print(f"  log:       {info['log_path']}")
@@ -2510,7 +2531,9 @@ def _main() -> None:
             finally:
                 db.close()
 
-            agent = SHSCode(session_id=session_id)
+            from app.permissions.gate import AgentMode
+            mode = AgentMode(os.getenv('SHSCODE_DETACHED_MODE', 'build'))
+            agent = SHSCode(session_id=session_id, mode=mode)
 
             task_queue = TaskQueue(max_workers=1)
             resumed = await task_queue.resume_interrupted()

@@ -39,6 +39,30 @@ def test_sync_turns(client):
     assert client.post('/run/sync', json={'prompt': 'Hi', 'session_id': 'missing'}).status_code == 404
 
 
+def test_detached_options(client, monkeypatch):
+    import app.daemon as daemon
+    launch = {}
+    def start(argv, **kwargs):
+        launch.update(argv=argv, **kwargs)
+        return {'log_path': 'log'}
+    monkeypatch.setattr(daemon, 'start_detached_run', start)
+    response = client.post('/run', json={'prompt': '--example', 'mode': 'plan', 'detach': True, 'max_steps': 7})
+    assert response.json()['status'] == 'detached'
+    assert launch.get('mode') == 'plan'
+    assert launch['argv'][-2:] == ['--', '--example']
+    assert launch['argv'][launch['argv'].index('--max-steps') + 1] == '7'
+
+
+def test_detached_launch_failure(client, monkeypatch):
+    import app.daemon as daemon
+    def fail(*args, **kwargs):
+        raise OSError('launch failed')
+    monkeypatch.setattr(daemon, 'start_detached_run', fail)
+    response = client.post('/run', json={'prompt': 'Hi', 'detach': True})
+    assert response.status_code == 500 and 'launch failed' in response.json()['detail']
+    assert client.get('/sessions').json()['sessions'][0]['state'] == 'error'
+
+
 def terminal(ws):
     while True:
         frame = ws.receive_json()

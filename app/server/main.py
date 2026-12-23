@@ -445,14 +445,19 @@ async def run_agent(req: RunRequest):
     # with the process; long autonomous work belongs on the detached path.
     if req.detach:
         from app.daemon import start_detached_run, new_run_id
-        import sys as _sys
         run_id = new_run_id()
-        daemon_argv = ["-m", "app", req.prompt, "--session", session_id]
+        daemon_argv = ["-m", "app", "--session", session_id]
         if req.max_steps is not None:
             daemon_argv += ["--max-steps", str(req.max_steps)]
-        info = start_detached_run(
-            daemon_argv, run_id=run_id, session_id=session_id,
-            prompt=req.prompt, detached_by="server", cwd=os.getcwd())
+        daemon_argv += ['--', req.prompt]
+        try:
+            info = start_detached_run(
+                daemon_argv, run_id=run_id, session_id=session_id, mode=mode.value,
+                prompt=req.prompt, detached_by="server", cwd=os.getcwd())
+        except OSError as exc:
+            if not req.session_id:
+                await db.close_session(session_id, state='error', error=str(exc))
+            raise HTTPException(500, str(exc)) from exc
         return RunResponse(session_id=session_id, status="detached",
                            run_id=run_id, log_path=info.get("log_path"))
 

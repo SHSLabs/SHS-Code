@@ -34,6 +34,7 @@ from the last checkpoint.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -152,18 +153,18 @@ def start_detached_run(argv: list[str], run_id: Optional[str] = None,
                        log_path: Optional[str] = None,
                        session_id: Optional[str] = None,
                        prompt: str = "", detached_by: str = "cli",
-                       cwd: Optional[str] = None) -> dict:
+                       cwd: Optional[str] = None, mode: str = 'build') -> dict:
     """Double-fork + setsid + exec a fresh one-shot process.
 
     ``argv`` is the FULL argument vector for the new process — the caller
     is responsible for having removed ``--detach`` and injected
     ``--session <id>`` (both are provided by the CLI wrapper).
 
-    Returns the registry entry (run_id, pid, log_path, session_id). The
-    parent returns as soon as the intermediate child exits, which happens
-    immediately after the second fork — the daemon grandchild is fully
-    reparented to init and immune to the parent's session termination.
+    Wait for the worker to register and exec before confirming the launch.
+    Completion is reported separately by the worker via the registry.
     """
+    if not hasattr(os, 'fork'):
+        raise OSError('Detached runs require a system with fork support.')
     run_id = run_id or new_run_id()
     d = run_dir(run_id)
     d.mkdir(parents=True, exist_ok=True)
@@ -171,40 +172,39 @@ def start_detached_run(argv: list[str], run_id: Optional[str] = None,
 
     # Pre-open the log with O_APPEND so the daemon's stdout/stderr land in
     # one place even across exec.
-    log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-    devnull_fd = os.open(os.devnull, os.O_RDONLY)
-
-    # Python 3.12+ warns about fork() in multi-threaded processes (the
-    # server is threaded). The children here only call async-signal-safe
-    # primitives before exec, so the deadlock risk does not apply — but we
-    # silence the warning so logs stay clean.
-    import contextlib
-    with contextlib.suppress(DeprecationWarning), \
-            warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        pid = os.fork()
+    with contextlib.ExitStack() as files:
+        log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        files.callback(os.close, log_fd)
+        devnull_fd = os.open(os.devnull, os.O_RDONLY)
+        files.callback(os.close, devnull_fd)
+        # Python pipe descriptors close on exec. EOF means the worker started;
+        # setup errors are written to the parent before the child exits.
+        reader, writer = os.pipe()
+        files.callback(os.close, reader)
+        files.callback(os.close, writer)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', DeprecationWarning)
+            pid = os.fork()
+        files.pop_all()
     if pid > 0:
-        # Parent: wait for the intermediate child to exit (it does so right
-        # after forking the daemon), then return the registry info.
+        os.close(writer)
         os.close(log_fd)
         os.close(devnull_fd)
-        try:
-            os.waitpid(pid, 0)
-        except ChildProcessError:
-            pass
-        # register from the parent using the KNOWN daemon pid is impossible
-        # before it exists — the daemon registers itself pre-exec (below).
+        with os.fdopen(reader, 'rb') as pipe:
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, 0)
+            error = pipe.read().decode(errors='replace')
+        if error or not (d / 'run.json').exists():
+            update_run(run_id, status='error')
+            raise OSError(error or 'Detached worker exited before registration.')
         return {"run_id": run_id, "log_path": log_path,
                 "session_id": session_id, "registry": str(d / "run.json")}
 
-    # ── intermediate child: new session, drop the controlling terminal ──
-    os.setsid()
-    pid2 = os.fork()
-    if pid2 > 0:
-        os._exit(0)          # intermediate exits — daemon is orphaned to init
-
-    # ── daemon grandchild ──
     try:
+        os.close(reader)
+        os.setsid()
+        if os.fork() > 0:
+            os._exit(0)
         os.dup2(devnull_fd, 0)      # stdin: /dev/null
         os.dup2(log_fd, 1)          # stdout -> log
         os.dup2(log_fd, 2)          # stderr -> log
@@ -220,15 +220,21 @@ def start_detached_run(argv: list[str], run_id: Optional[str] = None,
         register_run(run_id, os.getpid(), session_id or "", prompt,
                      log_path, argv=argv, detached_by=detached_by)
         os.environ['SHSCODE_DETACHED_RUN_ID'] = run_id
+        os.environ['SHSCODE_DETACHED_MODE'] = mode
         if cwd:
             os.chdir(cwd)
         exe = os.environ.get("SHSCODE_PYTHON") or _same_interpreter()
-        os.execv(exe, [exe] + argv)
-    except Exception as e:  # exec failed — leave a clear trace in the log
         try:
-            os.write(2, f"[daemon] exec failed: {e}\n".encode())
-        except Exception:
-            pass
+            os.execv(exe, [exe] + argv)
+        except OSError as exc:
+            # execv can omit the path from its exception.
+            raise OSError(exc.errno, exc.strerror, exe) from exc
+    except BaseException as e:
+        message = f'Detached launch failed: {e}'.encode(errors='replace')[:1024]
+        with contextlib.suppress(OSError):
+            os.write(writer, message)
+        with contextlib.suppress(OSError):
+            os.write(2, message + b'\n')
         os._exit(127)
     return {}  # unreachable
 
