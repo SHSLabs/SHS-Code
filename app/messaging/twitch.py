@@ -120,10 +120,11 @@ class TwitchAdapter(BaseMessagingAdapter):
             logger.info(f"[Twitch:stub] Would send to {channel_id}: {text[:80]}")
             return
         try:
-            # Twitch messages are limited to ~500 characters
-            chunk = text[:500]
-            self._write(f"PRIVMSG {channel_id} :{chunk}")
-            await asyncio.sleep(1.5)  # Twitch rate limit: 20 msgs / 30 sec
+            from app.messaging.irc import IRCAdapter
+            prefix = f'PRIVMSG {channel_id} :'
+            for chunk in IRCAdapter._split_irc_message(text, min(500, 510 - len(prefix.encode()))):
+                self._write(prefix + chunk)
+                await asyncio.sleep(1.5)  # Twitch rate limit: 20 msgs / 30 sec
         except Exception as e:
             logger.warning(f"[Twitch] Send failed: {e}")
 

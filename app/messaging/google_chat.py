@@ -177,7 +177,6 @@ class GoogleChatAdapter(BaseMessagingAdapter):
         if not token:
             return {"sent": False, "reason": "no_token"}
         try:
-            import aiohttp
             # v4.2.0 FIX: interpolate the space — the old code POSTed to
             # the literal "{space}" placeholder URL and always 404'd.
             space = channel_id if channel_id.startswith("spaces/") \
@@ -185,16 +184,8 @@ class GoogleChatAdapter(BaseMessagingAdapter):
             url = f"https://chat.googleapis.com/v1/{space}/messages"
             headers = {"Authorization": f"Bearer {token}",
                        "Content-Type": "application/json"}
-            payload = {"text": text[:4096]}
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload,
-                                        headers=headers) as resp:
-                    if resp.status not in (200, 201):
-                        body = await resp.text()
-                        logger.warning(f"[GoogleChat] Send error "
-                                       f"{resp.status}: {body[:200]}")
-                        return {"sent": False, "status": resp.status}
-                    return {"sent": True}
+            return await self._post_chunks(url, text, 4096, lambda part: {'text': part},
+                                           headers=headers, success=(200, 201))
         except Exception as e:
             logger.warning(f"[GoogleChat] Send failed: {e}")
             return {"sent": False}

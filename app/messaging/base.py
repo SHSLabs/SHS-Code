@@ -1,7 +1,7 @@
 from __future__ import annotations
 """Base adapter contract for all messaging platform adapters."""
-import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Optional
 from app.logger import logger
@@ -41,3 +41,17 @@ class BaseMessagingAdapter(ABC):
 
     def is_configured(self) -> bool:
         return bool(self.token)
+
+    async def _post_chunks(self, url: str, text: str, limit: int,
+                           payload: Callable[[str], dict], *, headers=None,
+                           success=(200,)) -> dict:
+        """Send in order on one connection. Stop at the first rejected part."""
+        import aiohttp
+        async with aiohttp.ClientSession() as session:
+            for start in range(0, len(text), limit):
+                part = text[start:start + limit]
+                async with session.post(url, json=payload(part), headers=headers) as resp:
+                    if resp.status not in success:
+                        logger.warning(f'[{self.platform_name}] Send failed: HTTP {resp.status}')
+                        return {'sent': False, 'status': resp.status}
+        return {'sent': bool(text)}

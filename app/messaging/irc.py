@@ -133,21 +133,29 @@ class IRCAdapter(BaseMessagingAdapter):
             return
         try:
             # IRC messages are limited to 512 bytes total
-            for chunk in self._split_irc_message(text):
-                self._write(f"PRIVMSG {channel_id} :{chunk}")
+            prefix = f'PRIVMSG {channel_id} :'
+            for chunk in self._split_irc_message(text, min(400, 510 - len(prefix.encode()))):
+                self._write(prefix + chunk)
                 await asyncio.sleep(0.5)  # avoid excess flood
         except Exception as e:
             logger.warning(f"[IRC] Send failed: {e}")
 
     @staticmethod
     def _split_irc_message(text: str, max_len: int = 400) -> list[str]:
-        """Split a long message into IRC-safe chunks."""
-        if len(text) <= max_len:
-            return [text]
+        """Keep each line inside the byte budget without splitting UTF-8."""
         chunks = []
-        while text:
-            chunks.append(text[:max_len])
-            text = text[max_len:]
+        for line in text.splitlines():
+            start = used = 0
+            for i, char in enumerate(line):
+                size = len(char.encode())
+                if size > max_len:
+                    raise ValueError('No space for message text in IRC line')
+                if used + size > max_len:
+                    chunks.append(line[start:i])
+                    start, used = i, 0
+                used += size
+            if line:
+                chunks.append(line[start:])
         return chunks
 
     async def disconnect(self) -> None:

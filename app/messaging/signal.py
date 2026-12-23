@@ -96,18 +96,9 @@ class SignalAdapter(BaseMessagingAdapter):
             return
         try:
             url = f"{self._rest_url}/v1/send"
-            payload = {
-                "number": self.token,
-                "recipients": [channel_id],
-                "message": text[:2000],
-            }
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload) as resp:
-                    if resp.status != 201:
-                        body = await resp.text()
-                        logger.warning(f"[Signal] Send error {resp.status}: {body[:200]}")
-                    else:
-                        logger.debug("[Signal] Message sent successfully")
+            await self._post_chunks(url, text, 2000, lambda part: {
+                'number': self.token, 'recipients': [channel_id], 'message': part,
+            }, success=(201,))
         except Exception as e:
             logger.warning(f"[Signal] Send failed: {e}")
 

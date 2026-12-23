@@ -122,10 +122,8 @@ class MessagingGateway:
             agent = self._get_or_create_agent(msg.session_key)
         try:
             result = await agent.run(msg.text)
-            # FIX: Raise truncation limit from 4000 to 8000 chars.
-            # Many agent outputs exceed 4000 chars, causing information loss.
-            # 8000 is a better balance between completeness and messaging limits.
-            await self.send(msg.platform, msg.channel_id, result[:8000])
+            # Each transport handles its own per-message limits.
+            await self.send(msg.platform, msg.channel_id, result)
         except Exception as e:
             logger.error(f"[Gateway] Agent error: {e}")
             await self.send(msg.platform, msg.channel_id, f"Error: {e}")

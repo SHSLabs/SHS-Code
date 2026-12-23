@@ -111,17 +111,9 @@ class MatrixAdapter(BaseMessagingAdapter):
                 "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/json",
             }
-            payload = {
-                "msgtype": "m.text",
-                "body": text[:4000],
-            }
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload, headers=headers) as resp:
-                    if resp.status != 200:
-                        body = await resp.text()
-                        logger.warning(f"[Matrix] Send error {resp.status}: {body[:200]}")
-                    else:
-                        logger.debug("[Matrix] Message sent successfully")
+            await self._post_chunks(url, text, 4000, lambda part: {
+                'msgtype': 'm.text', 'body': part,
+            }, headers=headers)
         except Exception as e:
             logger.warning(f"[Matrix] Send failed: {e}")
 

@@ -172,7 +172,7 @@ class EmailAdapter(BaseMessagingAdapter):
         try:
             from email.mime.text import MIMEText
 
-            msg = MIMEText(text[:10000])
+            msg = MIMEText(text)
             msg["Subject"] = "SHS Code Response"
             msg["From"] = self.token
             msg["To"] = channel_id

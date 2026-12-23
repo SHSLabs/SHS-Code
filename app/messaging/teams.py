@@ -142,22 +142,14 @@ class TeamsAdapter(BaseMessagingAdapter):
         if not token:
             return {"sent": False, "reason": "no_token"}
         try:
-            import aiohttp
             service_url = getattr(self, "_service_url", _DEFAULT_SERVICE_URL)
             url = (f"{service_url.rstrip('/')}/v3/conversations/"
                    f"{channel_id}/activities")
             headers = {"Authorization": f"Bearer {token}",
                        "Content-Type": "application/json"}
-            payload = {"type": "message", "text": text[:4000]}
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload,
-                                        headers=headers) as resp:
-                    if resp.status not in (200, 201, 202, 204):
-                        body = await resp.text()
-                        logger.warning(f"[Teams] Send error {resp.status}: "
-                                       f"{body[:200]}")
-                        return {"sent": False, "status": resp.status}
-                    return {"sent": True}
+            return await self._post_chunks(url, text, 4000, lambda part: {
+                'type': 'message', 'text': part,
+            }, headers=headers, success=(200, 201, 202, 204))
         except Exception as e:
             logger.warning(f"[Teams] Send failed: {e}")
             return {"sent": False}

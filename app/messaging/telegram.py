@@ -64,10 +64,8 @@ class TelegramAdapter(BaseMessagingAdapter):
             logger.info(f"[Telegram:stub] Would send to {channel_id}: {text[:80]}")
             return
         try:
-            import aiohttp
             url = f"https://api.telegram.org/bot{self.token}/sendMessage"
-            async with aiohttp.ClientSession() as s:
-                await s.post(url, json={"chat_id": channel_id, "text": text[:4096]})
+            await self._post_chunks(url, text, 4096, lambda part: {'chat_id': channel_id, 'text': part})
         except Exception as e:
             logger.warning(f"[Telegram] Send failed: {e}")
 

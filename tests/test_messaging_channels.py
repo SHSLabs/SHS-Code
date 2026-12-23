@@ -1,7 +1,6 @@
 """Tests for new messaging channel adapters (WhatsApp, IRC, WebChat, Matrix)."""
 
 import asyncio
-import os
 import pytest
 
 # ── Ensure stub mode (no tokens set) ────────────────────────────────────────
@@ -198,3 +197,90 @@ async def test_matrix_next_batch_updated():
     # Simulate update that happens during connect/start
     adapter._next_batch = "s12345_6789"
     assert adapter._next_batch == "s12345_6789"
+
+
+async def test_gateway_long_webchat_reply(monkeypatch):
+    from app.messaging.gateway import MessagingGateway
+    from unittest.mock import AsyncMock
+    gateway = MessagingGateway(use_router=False)
+    client = next(a for a in gateway._adapters if a.platform_name == 'webchat')
+    await client.start(gateway._default_handler)
+    queue = await client.register_connection('user')
+    text = 'এ' * 9030 + ' last line'
+    agent = AsyncMock()
+    agent.run.return_value = text
+    monkeypatch.setattr(gateway, '_get_or_create_agent', lambda key: agent)
+    await client.receive_from_client('user', 'hello')
+    await client.broadcast(text)
+    assert queue.get_nowait() == {'type': 'message', 'text': text}
+    assert queue.get_nowait() == {'type': 'broadcast', 'text': text}
+    assert queue.empty()
+
+
+@pytest.mark.parametrize('platform,limit', [
+    ('telegram', 4096), ('whatsapp', 4096), ('teams', 4000),
+    ('google_chat', 4096), ('signal', 2000), ('matrix', 4000),
+])
+async def test_channel_long_reply(platform, limit, monkeypatch):
+    from unittest.mock import AsyncMock
+    import aiohttp
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from app.messaging.gateway import MessagingGateway
+
+    adapter = next(a for a in MessagingGateway(False)._adapters if a.platform_name == platform)
+    monkeypatch.setattr(adapter, 'is_configured', lambda: True)
+    if hasattr(adapter, '_get_access_token'):
+        monkeypatch.setattr(adapter, '_get_access_token', AsyncMock(return_value='local'))
+    sent = []
+    status = 201 if platform == 'signal' else 200
+
+    async def post(request):
+        json = await request.json()
+        part = json.get('text') or json.get('message') or json.get('body')
+        sent.append(part['body'] if isinstance(part, dict) else part)
+        return web.json_response({}, status=status)
+
+    app = web.Application()
+    app.router.add_post('/', post)
+    async with TestServer(app) as server:
+        real_post = aiohttp.ClientSession.post
+        def local_post(session, url, *, json, **kwargs):
+            return real_post(session, server.make_url('/'), json=json)
+        monkeypatch.setattr(aiohttp.ClientSession, 'post', local_post)
+        text = ('বাংলা 😃' * 1400) + ' end'
+        await adapter.send('channel', text)
+        assert ''.join(sent) == text
+        assert all(0 < len(part) <= limit for part in sent)
+        sent.clear()
+        status = 503
+        result = await adapter.send('channel', text)
+        assert len(sent) == 1
+        if platform in ('teams', 'google_chat'):
+            assert result == {'sent': False, 'status': 503}
+
+
+@pytest.mark.parametrize('platform', ['irc', 'twitch'])
+async def test_chat_line_bytes(platform, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from app.messaging.gateway import MessagingGateway
+    adapter = next(a for a in MessagingGateway(False)._adapters if a.platform_name == platform)
+    monkeypatch.setattr(adapter, 'is_configured', lambda: True)
+    monkeypatch.setattr(asyncio, 'sleep', AsyncMock())
+    adapter._writer = Mock()
+    text = 'বাংলা 😃' * 140 + '\nend'
+    await adapter.send('#channel', text)
+    lines = [call.args[0] for call in adapter._writer.write.call_args_list]
+    assert lines and all(len(line) <= 512 and b'\n' not in line[:-2] for line in lines)
+    assert ''.join(line.decode()[len('PRIVMSG #channel :'):-2] for line in lines) == text.replace('\n', '')
+
+
+async def test_email_long_reply(monkeypatch):
+    from app.messaging.email import EmailAdapter
+    email = EmailAdapter()
+    email.token = 'bot@example.org'
+    sent = []
+    monkeypatch.setattr(email, '_smtp_send', sent.append)
+    text = 'x' * 10000 + ' বাংলা'
+    assert (await email.send('recipient@example.org', text))['sent']
+    assert len(sent) == 1 and sent[0].get_payload(decode=True).decode() == text

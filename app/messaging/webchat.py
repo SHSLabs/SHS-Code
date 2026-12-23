@@ -5,8 +5,6 @@ This adapter manages lightweight WebSocket connections originating from the
 SHS Code web interface.  It does not connect to any external service.
 """
 import asyncio
-import json
-from typing import Optional
 from app.messaging.base import BaseMessagingAdapter, IncomingMessage
 from app.logger import logger
 
@@ -69,13 +67,13 @@ class WebChatAdapter(BaseMessagingAdapter):
         if queue is None:
             logger.warning(f"[WebChat] No active connection for {channel_id}")
             return
-        await queue.put({"type": "message", "text": text[:4000]})
+        await queue.put({"type": "message", "text": text})
         logger.debug(f"[WebChat] Response queued for {channel_id}")
 
     async def broadcast(self, text: str) -> None:
         """Broadcast a message to all connected web clients."""
         for client_id, queue in self._connections.items():
-            await queue.put({"type": "broadcast", "text": text[:4000]})
+            await queue.put({"type": "broadcast", "text": text})
         if self._connections:
             logger.debug(f"[WebChat] Broadcast to {len(self._connections)} clients")
 

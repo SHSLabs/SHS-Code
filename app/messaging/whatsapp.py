@@ -5,8 +5,6 @@ Uses the WhatsApp Business Cloud API (graph.facebook.com) for sending messages
 and webhook endpoints for receiving inbound messages.
 """
 import os
-import asyncio
-import aiohttp
 from app.messaging.base import BaseMessagingAdapter, IncomingMessage
 from app.logger import logger
 
@@ -53,19 +51,10 @@ class WhatsAppAdapter(BaseMessagingAdapter):
                 "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/json",
             }
-            payload = {
-                "messaging_product": "whatsapp",
-                "to": channel_id,
-                "type": "text",
-                "text": {"body": text[:4096]},
-            }
-            async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload, headers=headers) as resp:
-                    if resp.status != 200:
-                        body = await resp.text()
-                        logger.warning(f"[WhatsApp] Send error {resp.status}: {body[:200]}")
-                    else:
-                        logger.debug("[WhatsApp] Message sent successfully")
+            await self._post_chunks(url, text, 4096, lambda part: {
+                'messaging_product': 'whatsapp', 'to': channel_id,
+                'type': 'text', 'text': {'body': part},
+            }, headers=headers)
         except Exception as e:
             logger.warning(f"[WhatsApp] Send failed: {e}")
 
