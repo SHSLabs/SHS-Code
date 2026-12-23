@@ -22,6 +22,7 @@ Environment Variables:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import time
@@ -168,6 +169,8 @@ class GmailWatcher:
         else:
             raise RuntimeError("No credentials provided")
 
+        if self._user_address and self._user_address != "me":
+            creds = creds.with_subject(self._user_address)
         self._service = discovery.build("gmail", "v1", credentials=creds)
         return self._service
 
@@ -434,20 +437,13 @@ class GmailWatcher:
     def _extract_body(self, payload: dict[str, Any]) -> str:
         """Extract plain text body from email payload."""
         if payload.get("mimeType") == "text/plain":
-            return payload.get("body", {}).get("data", "")
+            data = payload.get("body", {}).get("data", "")
+            return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
 
-        parts = payload.get("parts", [])
-        for part in parts:
-            if part.get("mimeType") == "text/plain":
-                import base64
-                data = part.get("body", {}).get("data", "")
-                if data:
-                    return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
-            # Recurse into multipart
-            if part.get("parts"):
-                result = self._extract_body(part)
-                if result:
-                    return result
+        for part in payload.get("parts", []):
+            result = self._extract_body(part)
+            if result:
+                return result
 
         return ""
 

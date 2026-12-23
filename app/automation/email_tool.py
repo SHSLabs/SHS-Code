@@ -137,6 +137,10 @@ class EmailTool(BaseTool):
         else:
             raise RuntimeError("No Gmail credentials configured")
 
+        # Workspace service accounts access an administrator-authorized mailbox
+        # by specifying the subject when requesting the OAuth access token.
+        if _USER_ADDRESS and _USER_ADDRESS != "me":
+            creds = creds.with_subject(_USER_ADDRESS)
         self._service = discovery.build("gmail", "v1", credentials=creds)
         return self._service
 
