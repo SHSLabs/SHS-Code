@@ -175,6 +175,8 @@ async def test_detached_error(tmp_path, provider):
     row = json.loads(path.read_text())
     assert row['session_id'] == values['session'].strip() and row['status'] == 'error'
     assert 'not found' not in Path(values['log'].strip()).read_text()
+    attached = cli(tmp_path, '--attach', row['run_id'])
+    assert attached.returncode == 1 and '401' in attached.stdout
 
 
 def test_task_followed_by_chat(tmp_path, provider):
@@ -212,6 +214,18 @@ def test_multi_direct_answer(tmp_path, provider):
     assert result.returncode == 0
     assert ('Answer: ' + prompt) in result.stdout
     assert 'APPROVED' not in result.stdout and 'COMPLETED' in result.stdout
+
+
+@pytest.mark.parametrize('status,code', [('finished', 0), ('error', 1)])
+def test_attach_regular_log(tmp_path, status, code):
+    run = tmp_path / '.shscode/runs/run-1'
+    run.mkdir(parents=True)
+    log = run/'output.log'
+    log.write_text('actual output\n')
+    (run/'run.json').write_text(json.dumps({'pid': os.getpid(), 'log_path': str(log), 'status': status}))
+    result = cli(tmp_path, '--attach', 'run-1')
+    assert 'actual output' in result.stdout and status in result.stdout
+    assert result.returncode == code
 
 
 @pytest.mark.parametrize('stream', [True, False])

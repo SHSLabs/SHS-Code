@@ -99,6 +99,14 @@ def pid_alive(pid: int) -> bool:
         return False
     try:
         os.kill(pid, 0)          # signal 0 = existence probe
+        # A detached child can remain a zombie under a container's PID 1.
+        # It has exited even though signal 0 succeeds.
+        try:
+            stat = Path(f'/proc/{pid}/stat').read_bytes()
+            if stat.rpartition(b') ')[2].startswith(b'Z '):
+                return False
+        except OSError:
+            pass
         return True
     except ProcessLookupError:
         return False
@@ -117,14 +125,9 @@ def list_runs(limit: int = 30) -> list[dict]:
     except OSError:
         return out
     for p in entries[: limit * 2]:
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        data = get_run(p.parent.name)
+        if not data:
             continue
-        alive = pid_alive(int(data.get("pid") or 0))
-        data["alive"] = alive and data.get('status') == 'running'
-        if not alive and data.get('status') == 'running':
-            data['status'] = 'exited'
         out.append(data)
         if len(out) >= limit:
             break
@@ -137,7 +140,9 @@ def get_run(run_id: str) -> Optional[dict]:
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        data["alive"] = pid_alive(int(data.get("pid") or 0))
+        data['alive'] = data.get('status') == 'running' and pid_alive(int(data.get('pid') or 0))
+        if not data['alive'] and data.get('status') == 'running':
+            data['status'] = 'exited'
         return data
     except Exception:
         return None
@@ -261,23 +266,23 @@ def follow_log(run_id: str, poll_s: float = 1.0, idle_exit_s: float = 4.0) -> in
     print("Ctrl+C to detach (the run keeps going).\n")
     try:
         with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            # Regular files cannot be registered with epoll. Drain available
+            # lines, then refresh the registry between reads at EOF.
             quiet = 0.0
-            import selectors
-            sel = selectors.DefaultSelector()
-            sel.register(f, selectors.EVENT_READ)
             while True:
-                events = sel.select(timeout=poll_s)
-                if events:
+                info = get_run(run_id) or {}
+                for line in f:
                     quiet = 0.0
-                    for line in f:
-                        print(line, end="", flush=True)
-                else:
-                    quiet += poll_s
-                if not pid_alive(int(info.get("pid") or 0)) and quiet >= idle_exit_s:
-                    print(f"\n[attach] process {info.get('pid')} has exited.")
-                    break
+                    print(line, end='', flush=True)
+                status = info.get('status', 'unknown')
+                if status != 'running' and (status != 'exited' or quiet >= idle_exit_s):
+                    print(f'\n[attach] {run_id}: {status}')
+                    return 0 if status == 'finished' else 1
+                time.sleep(poll_s)
+                quiet += poll_s
     except KeyboardInterrupt:
         print("\n[attach] detached — the run continues in the background.")
     except FileNotFoundError:
         print(f"(no log at {log_path})")
+        return 1
     return 0

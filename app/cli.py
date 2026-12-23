@@ -2561,6 +2561,8 @@ def _main() -> None:
                     if det_id:
                         try:
                             from app.daemon import update_run
+                            sys.stdout.flush()
+                            sys.stderr.flush()
                             update_run(det_id, status=status,
                                        session_id=sid,
                                        steps=agent._step_count,
