@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
 
 from app.config import Config
-from app.logger import logger
 from app.schema import ToolResult
+from app.tool._process import run_process
 from app.tool.base import BaseTool
 
 
@@ -57,6 +58,8 @@ class DataVisualization(BaseTool):
         allowed_chart_types = {"bar", "line", "scatter", "pie", "histogram"}
         if chart_type not in allowed_chart_types:
             return ToolResult(error=f"Invalid chart_type '{chart_type}'. Must be one of: {allowed_chart_types}")
+        if format not in ('png', 'html'):
+            return ToolResult(error='Choose png or html for the chart format.')
 
         # Fix: sanitize output_name to prevent path traversal
         import re
@@ -78,25 +81,15 @@ class DataVisualization(BaseTool):
         title = data.get("title", chart_type.capitalize() + " Chart")
 
         code = self._build_matplotlib_code(chart_type, labels, values, title, str(out_path), format)
+        # Building the initial font cache through PRoot can dominate a cold start.
+        timeout = 180 if os.getenv('SHSCODE_MOBILE_PROVIDER') else 30
         try:
-            # Fix: use asyncio subprocess to avoid blocking the event loop
-            proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-c", code,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
-            if proc.returncode != 0:
-                return ToolResult(error=f"Chart generation failed: {stderr.decode()}")
+            status, _, stderr = await run_process(sys.executable, '-c', code, timeout=timeout)
+            if status != 0:
+                return ToolResult(error=f"Chart generation failed: {stderr}")
             return ToolResult(output=f"Chart saved to {out_path}")
         except asyncio.TimeoutError:
-            # v3.1 leak fix: kill + reap the orphaned matplotlib process
-            try:
-                proc.kill()
-                await proc.wait()
-            except (ProcessLookupError, UnboundLocalError):
-                pass
-            return ToolResult(error="Chart generation timed out after 30 seconds.")
+            return ToolResult(error=f"Chart generation timed out after {timeout} seconds.")
         except Exception as e:
             return ToolResult(error=str(e))
 

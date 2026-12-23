@@ -1,18 +1,19 @@
 from __future__ import annotations
 
 import base64
+import os
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from app.schema import ToolResult
 from app.tool.base import BaseTool
-from app.logger import logger
 
 
 class BrowserUseTool(BaseTool):
     name = "browser_use"
     description = (
         "Control a Playwright browser. Actions: navigate, click, type, screenshot, "
-        "get_text, execute_js, new_tab, close_tab, back, forward."
+        "get_text, execute_js, scroll, new_tab, close_tab, back, forward."
     )
     parameters = {
         "type": "object",
@@ -20,13 +21,14 @@ class BrowserUseTool(BaseTool):
             "action": {
                 "type": "string",
                 "enum": ["navigate", "click", "type", "screenshot", "get_text",
-                         "execute_js", "new_tab", "close_tab", "back", "forward"],
+                         "execute_js", "scroll", "new_tab", "close_tab", "back", "forward"],
                 "description": "Browser action to perform.",
             },
             "url": {"type": "string", "description": "URL for navigate/new_tab."},
             "selector": {"type": "string", "description": "CSS selector for click/type."},
             "text": {"type": "string", "description": "Text to type."},
             "js_code": {"type": "string", "description": "JavaScript to execute."},
+            "pixels": {"type": "integer", "description": "Vertical scroll distance; negative scrolls up."},
         },
         "required": ["action"],
     }
@@ -48,20 +50,42 @@ class BrowserUseTool(BaseTool):
             try:
                 from playwright.async_api import async_playwright
                 self._playwright = await async_playwright().start()
-                self._browser = await self._playwright.chromium.launch(headless=True)
+                chromium = self._playwright.chromium
+                remote = os.getenv('SHSCODE_PLAYWRIGHT_WS', '').strip()
+                if remote:
+                    uri = urlsplit(remote)
+                    if not uri.hostname or uri.username or not (uri.scheme == 'wss' or
+                            uri.scheme == 'ws' and uri.hostname in ('127.0.0.1', '::1', 'localhost')):
+                        raise ValueError('Use a secure Playwright endpoint or a loopback tunnel.')
+                    self._browser = await chromium.connect(remote, timeout=60000)
+                elif os.getenv('SHSCODE_MOBILE_PROVIDER'):
+                    # No shared-memory mount or hardware GPU is required in PRoot.
+                    self._browser = await chromium.launch(headless=True, timeout=180000,
+                        args=['--no-zygote', '--disable-dev-shm-usage', '--disable-gpu'])
+                else:
+                    self._browser = await chromium.launch(headless=True)
                 self._page = await self._browser.new_page()
             except ImportError:
                 raise RuntimeError("Playwright not installed. Run: pip install playwright && playwright install chromium")
+            except BaseException:
+                await self.cleanup()
+                raise
 
     async def execute(self, action: str, url: Optional[str] = None,
                       selector: Optional[str] = None, text: Optional[str] = None,
-                      js_code: Optional[str] = None, **_: Any) -> ToolResult:
+                      js_code: Optional[str] = None, pixels: int = 600, **_: Any) -> ToolResult:
         try:
             await self._ensure_browser()
-        except RuntimeError as e:
+        except Exception as e:
+            if os.getenv('SHSCODE_PLAYWRIGHT_WS'):
+                return ToolResult(error='Could not connect to the configured Playwright browser. Check the server and Playwright version.')
             return ToolResult(error=str(e))
 
         page = self._page
+
+        if action == 'scroll':
+            await page.evaluate('(y) => window.scrollBy(0, y)', pixels)
+            return ToolResult(output=f'Scrolled by {pixels} pixels.')
 
         if action == "navigate":
             if not url:
@@ -119,13 +143,12 @@ class BrowserUseTool(BaseTool):
         return ToolResult(error=f"Unknown action: {action}")
 
     async def cleanup(self) -> None:
-        try:
-            if self._browser:
-                await self._browser.close()
-            if self._playwright:
-                await self._playwright.stop()
-        except Exception:
-            pass
+        for resource, method in ((self._browser, 'close'), (self._playwright, 'stop')):
+            if resource:
+                try:
+                    await getattr(resource, method)()
+                except Exception:
+                    pass
         self._browser = None
         self._page = None
         self._playwright = None

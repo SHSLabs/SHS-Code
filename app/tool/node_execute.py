@@ -1,8 +1,6 @@
 from __future__ import annotations
 """Node.js code execution tool — runs JS code in an isolated subprocess."""
 import asyncio
-import os
-import tempfile
 from app.tool._process import run_process
 from app.tool.base import BaseTool
 from app.schema import ToolResult
@@ -22,16 +20,12 @@ class NodeExecute(BaseTool):
 
     async def execute(self, code: str, timeout: int = 30) -> ToolResult:
         try:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".js", delete=False) as f:
-                f.write(code)
-                tmp = f.name
-            try:
-                status, out, err = await run_process('node', tmp, timeout=timeout)
-                if status != 0:
-                    return ToolResult(output=out, error=err or f"Exit {status}")
-                return ToolResult(output=out or "(no output)")
-            finally:
-                os.unlink(tmp)
+            # Use stdin like PythonExecute. Node's file lookup can miss a
+            # temporary script on a PRoot bind mount under user emulation.
+            status, out, err = await run_process('node', '-', data=code.encode(), timeout=timeout)
+            if status != 0:
+                return ToolResult(output=out, error=err or f"Exit {status}")
+            return ToolResult(output=out or "(no output)")
         except asyncio.TimeoutError:
             return ToolResult(error=f"Timed out after {timeout}s")
         except FileNotFoundError:

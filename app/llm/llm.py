@@ -853,6 +853,33 @@ def _normalize_sdk_error(e: Exception) -> Exception:
     return e
 
 
+def ask_llm(system_prompt: str, user_prompt: str, *, provider: str | None = None,
+            model: str | None = None, max_tokens: int = 1024, temperature: float = 0.0,
+            timeout_s: float = 120.0) -> str:
+    """One bounded, tool-free call for synchronous analyzers and condensers."""
+    cfg = Config.get().llm_candidate(provider=provider, model=model)
+    cfg.llm.max_tokens = max_tokens
+    cfg.llm.temperature = temperature
+
+    async def request():
+        client = LLM(cfg=cfg)
+        try:
+            async with asyncio.timeout(timeout_s):
+                reply = await client.ask([Message.system(system_prompt), Message.user(user_prompt)])
+                return reply.content or ''
+        finally:
+            await client.cleanup_backend()
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(request())
+    # A synchronous hook may already be running on the agent's event loop.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, request()).result()
+
+
 class LLM:
     """
     Multi-provider LLM router with credential pool, token tracking, and grace call.
@@ -1072,6 +1099,10 @@ class LLM:
             base_url = cfg.llm.base_url or "http://localhost:11434"
             model = cfg.llm.model or "llama3.2:3b"
             logger.info(f"Using Ollama router: {base_url} model={model}")
+            # A mobile profile binds credentials to one endpoint. An explicit
+            # empty key also prevents reuse after switching Ollama servers.
+            if os.getenv('SHSCODE_MOBILE_PROVIDER'):
+                return OllamaRouter(model=model, base_url=base_url, api_key=cfg.llm.api_key or '')
             return OllamaRouter(model=model, base_url=base_url)
         if provider in ("huggingface", "hf"):
             from app.llm.offline_router import HuggingFaceRouter

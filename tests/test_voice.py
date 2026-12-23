@@ -112,7 +112,10 @@ def test_get_tts_provider_preferred_openai():
 
 # ── WakeWordDetector in stub mode ──────────────────────────────────────────
 
-def test_wakeword_detector_stub_mode():
+def test_wakeword_detector_stub_mode(monkeypatch):
+    # The no-backend case must be explicit even on a full install with STT.
+    import sys
+    monkeypatch.setitem(sys.modules, 'speech_recognition', None)
     from app.voice.wake import VoiceWakeDetector
     detector = VoiceWakeDetector(wake_word="hey shs code")
     assert detector.backend == "stub"

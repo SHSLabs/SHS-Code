@@ -135,7 +135,7 @@ class OllamaRouter:
     """
 
     def __init__(self, model: str = "llama3.2:3b",
-                 base_url: str = "http://localhost:11434"):
+                 base_url: str = "http://localhost:11434", api_key: Optional[str] = None):
         self.model = model
         self.base = base_url.rstrip("/")
         try:
@@ -144,7 +144,8 @@ class OllamaRouter:
             self._has_sdk = True
             
             headers = None
-            api_key = os.environ.get('OLLAMA_API_KEY')
+            if api_key is None:
+                api_key = os.environ.get('OLLAMA_API_KEY')
             if api_key:
                 headers = {'Authorization': f'Bearer {api_key}'}
             

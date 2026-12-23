@@ -296,10 +296,11 @@ class StreamingSHSCode:
         except RuntimeError:
             pass
 
-    async def run(self, prompt: str) -> str:
+    async def run(self, prompt: str, *, agent=None) -> str:
         from app.agent.shscode import SHSCode
 
-        agent = SHSCode(mode=self.mode, session_id=self.session_id)
+        if agent is None:
+            agent = SHSCode(mode=self.mode, session_id=self.session_id)
         if self.max_steps is not None:
             agent._max_steps = self.max_steps
             agent._max_steps_explicit = True
@@ -369,6 +370,7 @@ class StreamingSHSCode:
             })
             raise
         finally:
+            agent.step = original_step
             ActivityBus.unsubscribe(self._activity_bridge)
             self._active_bridges.pop(self.session_id, None)
 
@@ -467,12 +469,14 @@ async def run_agent(req: RunRequest):
     return RunResponse(session_id=session_id, status='running')
 
 
-def _start_turn(req: RunRequest, session_id: str, mode: AgentMode) -> asyncio.Task:
+def _start_turn(req: RunRequest, session_id: str, mode: AgentMode, *, agent=None) -> asyncio.Task:
     """Use one cancellable child per session for HTTP and both sockets."""
     async def _run():
         streamer = StreamingSHSCode(session_id=session_id, mode=mode, max_steps=req.max_steps)
         try:
-            output = await streamer.run(req.prompt)
+            # An embedded REPL can retain the same live agent for slash
+            # commands and streaming turns. HTTP clients stay request-scoped.
+            output = await streamer.run(req.prompt, **({'agent': agent} if agent is not None else {}))
             return RunResponse(session_id=session_id, status=streamer.last_state, output=output)
         except asyncio.CancelledError:
             row = await db.get_session(session_id)

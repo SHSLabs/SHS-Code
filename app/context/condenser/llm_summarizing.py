@@ -389,55 +389,16 @@ class LLMSummarizingCondenser(CondenserBase):
         extractive summary if the LLM is unavailable.
         """
         try:
-            from app.llm.llm import LLM
-            from app.config import Config
+            from app.llm.llm import ask_llm
 
-            cfg = Config.get()
-
-            # Build condenser-specific LLM config
-            condenser_model = self._llm_config.get("model", cfg.llm.model)
-            condenser_provider = self._llm_config.get("provider", cfg.llm.provider)
-
-            llm = LLM(
-                provider=condenser_provider,
-                model=condenser_model,
+            return ask_llm(
+                CONDENSER_SYSTEM_PROMPT,
+                CONDENSER_USER_TEMPLATE.format(events_text=events_text),
+                provider=self._llm_config.get("provider"),
+                model=self._llm_config.get("model"),
                 max_tokens=self._llm_config.get("max_tokens", 1024),
                 temperature=self._llm_config.get("temperature", 0.0),
             )
-
-            messages = [
-                {"role": "system", "content": CONDENSER_SYSTEM_PROMPT},
-                {"role": "user", "content": CONDENSER_USER_TEMPLATE.format(
-                    events_text=events_text
-                )},
-            ]
-
-            # Use async LLM in sync context
-            import asyncio
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                loop = None
-
-            if loop and loop.is_running():
-                # We're in an async context — create a task
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    future = pool.submit(
-                        asyncio.run,
-                        llm.chat(messages)
-                    )
-                    response = future.result(timeout=120)
-            else:
-                response = asyncio.run(llm.chat(messages))
-
-            if isinstance(response, str):
-                return response
-            elif isinstance(response, dict):
-                return response.get("content", "")
-            elif hasattr(response, "content"):
-                return response.content or ""
-            return str(response)
 
         except ImportError:
             logger.debug(

@@ -47,9 +47,9 @@ class DataAnalysisAgent(SHSCode):
     name          = "data_analysis"
     system_prompt = DATA_ANALYSIS_PROMPT
 
-    def __init__(self) -> None:
+    def __init__(self, mode=None, session_id: str | None = None) -> None:
         # Correctly calls the full MRO — no manual attribute assignment
-        super().__init__()
+        super().__init__(mode=mode, session_id=session_id)
 
         # Add DataVisualization on top of SHSCode's standard toolkit
         self.tools.add(DataVisualization())

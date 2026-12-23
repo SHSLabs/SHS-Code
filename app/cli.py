@@ -80,6 +80,7 @@ SLASH_COMMANDS = [
     "/rollback", "/verify",
     # Stabilization pass: previously-advertised commands that did not exist
     "/undo", "/retry", "/browser",
+    "/memory", "/remember", "/forget", "/tasks_bg", "/settings", "/?", "/quit",
 ]
 
 
@@ -1610,7 +1611,7 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
     # /browser — browser tool status + quick actions. Stabilization fix:
     # the command was advertised but never implemented.
     if command == "/browser":
-        action = arg.strip().lower()
+        action = arg.split(None, 1)[0].lower() if arg.strip() else ''
         try:
             from app.config import Config
             bc = Config.get().browser

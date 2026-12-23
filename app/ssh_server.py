@@ -104,135 +104,31 @@ if _HAS_ASYNCSSH:
             """
             return True
 
-        def public_key_auth_supported(self) -> bool:
-            """Indicate that we support public key authentication."""
-            return True
-
-        async def validate_public_key(self, username: str, key: Any) -> bool:
-            """Validate a client's public key against authorized_keys.
-
-            Args:
-                username: The username the client is authenticating as.
-                key: The client's public key.
-
-            Returns:
-                True if the key is authorized, False otherwise.
-            """
-            auth_keys_path = Path(_AUTH_KEYS_PATH)
-
-            if not auth_keys_path.exists():
-                logger.warning(
-                    f"[SSH] No authorized_keys file at {auth_keys_path}. "
-                    f"Rejecting all connections."
-                )
-                return False
-
+    async def _restricted_session(process: asyncssh.SSHServerProcess) -> None:
+        """AsyncSSH's stream API supplies line input for interactive sessions."""
+        if process.command is not None or process.subsystem is not None:
+            process.exit(1)
+            return
+        from app.ssh.shell import RestrictedShell
+        shell = RestrictedShell()
+        process.stdout.write(shell.motd + "\n")
+        while True:
+            process.stdout.write(shell.prompt)
             try:
-                async with asyncssh.read_authorized_keys(auth_keys_path) as authorized:
-                    # authorized is an async generator
-                    async for auth_key in authorized:
-                        if key == auth_key:
-                            logger.info(f"[SSH] Authenticated user '{username}'")
-                            return True
-            except Exception as exc:
-                logger.error(f"[SSH] Error reading authorized_keys: {exc}")
-
-            logger.warning(f"[SSH] Key rejected for user '{username}'")
-            return False
-
-        async def check_channel_shell_request(
-            self,
-            channel: Any,
-        ) -> bool:
-            """Allow shell channel requests (restricted shell)."""
-            return True
-
-        async def session_requested(self) -> Optional[_RestrictedShellSession]:  # type: ignore[name-defined]
-            """Create a new restricted shell session for the client."""
-            return _RestrictedShellSession()
-
-    class _RestrictedShellSession(asyncssh.SSHServerSession):  # type: ignore[misc]
-        """SSH session that runs the SHS Code restricted shell."""
-
-        def __init__(self) -> None:
-            self._chan: Optional[asyncssh.SSHServerChannel] = None  # type: ignore[assignment]
-            self._shell: Optional[Any] = None  # Lazy import
-
-        def connection_made(self, chan: Any) -> None:
-            """Called when the SSH channel is established."""
-            self._chan = chan
-            from app.ssh.shell import RestrictedShell
-            self._shell = RestrictedShell()
-
-        def shell_requested(self) -> bool:
-            """Approve shell requests."""
-            return True
-
-        async def start(self) -> None:
-            """Start the shell session — display MOTD and prompt."""
-            if self._chan is None or self._shell is None:
-                return
-
-            # Send MOTD
-            self._chan.write(self._shell.motd + "\n")
-
-            # Enter interactive loop
-            while True:
-                try:
-                    self._chan.write(self._shell.prompt)
-                    line_bytes = await self._chan.readline(max_lines=1)
-
-                    if not line_bytes:
-                        # EOF — client disconnected
-                        break
-
-                    line = line_bytes.decode("utf-8", errors="replace").rstrip("\n\r")
-                    if not line:
-                        continue
-
-                    result = await self._shell.execute(line)
-
-                    # Handle exit
-                    parsed = self._shell._parse(line)
-                    if parsed and parsed.command in ("exit", "quit"):
-                        self._chan.write("Goodbye.\n")
-                        self._chan.close()
-                        break
-
-                    # Send output
-                    output = result.to_output()
-                    if output:
-                        self._chan.write(output + "\n")
-
-                except asyncssh.BreakReceived:
-                    # Ctrl+C — cancel current operation
-                    self._chan.write("^C\n")
-                    continue
-                except Exception as exc:
-                    self._chan.write(f"Error: {exc}\n")
-                    break
-
-        def terminal_size_changed(
-            self,
-            width: int,
-            height: int,
-            pixwidth: int,
-            pixheight: int,
-        ) -> None:
-            """Handle terminal resize events."""
-            pass
-
-        def eof_received(self) -> bool:
-            """Handle EOF from the client."""
-            return True
-
-        def close(self) -> None:
-            """Clean up the session."""
-            if self._chan:
-                try:
-                    self._chan.close()
-                except Exception:
-                    pass
+                text = await process.stdin.readline()
+            except (asyncssh.BreakReceived, asyncssh.TerminalSizeChanged):
+                continue
+            if not text:
+                break
+            line = text.rstrip("\r\n")
+            result = await shell.execute(line)
+            if line.strip().lower() in ("exit", "quit"):
+                process.stdout.write("Goodbye.\n")
+                break
+            output = result.to_output()
+            if output:
+                process.stdout.write(output + "\n")
+        process.exit(0)
 
 
 # ─── Public API ─────────────────────────────────────────────────────────────
@@ -306,6 +202,9 @@ class SSHServer:
                 self.host,
                 self.port,
                 server_host_keys=[str(self.host_key_path)],
+                authorized_client_keys=str(self.authorized_keys_path),
+                process_factory=_restricted_session,
+                config=None,
             )
             self._running = True
             _server = self._server
@@ -338,7 +237,7 @@ class SSHServer:
 
         if self._server:
             self._server.close()
-            await asyncio.sleep(0.5)
+            await self._server.wait_closed()
 
             # Wait for connections to close
             if _connections:
@@ -366,7 +265,8 @@ class SSHServer:
 
         try:
             key = _asyncssh_mod.generate_private_key("ssh-rsa", key_size=2048)
-            key.write_private_key(str(self.host_key_path))
+            with os.fdopen(os.open(self.host_key_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as f:
+                f.write(key.export_private_key())
             logger.info("[SSH] Host key generated successfully")
         except Exception as exc:
             logger.error(f"[SSH] Failed to generate host key: {exc}")

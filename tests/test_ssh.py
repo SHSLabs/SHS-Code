@@ -13,14 +13,40 @@ def _clear_ssh_env(monkeypatch):
 # ── SSHServer stub mode ────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_ssh_server_stub_mode():
-    from app.ssh_server import SSHServer
-    server = SSHServer(enabled=True)
+async def test_ssh_server_stub_mode(monkeypatch):
+    import app.ssh_server as ssh
+    monkeypatch.setattr(ssh, '_HAS_ASYNCSSH', False)
+    server = ssh.SSHServer(enabled=True)
     assert not server.running
-    await server.start()  # Should return immediately in stub mode (no asyncssh)
-    # If asyncssh IS installed but enabled=true, it tries to bind.
-    # In either case, it should not raise.
+    await server.start()
+    assert not server.running
     await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_restricted_loopback(tmp_path):
+    import asyncio
+    asyncssh = pytest.importorskip('asyncssh')
+    from app.ssh_server import SSHServer
+    client = asyncssh.generate_private_key('ssh-ed25519')
+    auth = tmp_path / 'authorized_keys'
+    auth.write_bytes(client.export_public_key())
+    host = tmp_path / 'host_key'
+    server = SSHServer(enabled=True, host='127.0.0.1', port=0,
+                       authorized_keys_path=str(auth), host_key_path=str(host))
+    await server.start()
+    try:
+        assert server.running
+        trusted = asyncssh.read_private_key(host).convert_to_public()
+        async with asyncssh.connect('127.0.0.1', port=server._server.get_port(),
+                                    client_keys=[client], known_hosts=([trusted], [], []),
+                                    agent_path=None, config=None) as conn:
+            result = await asyncio.wait_for(conn.run(input='help\nexit\n'), 15)
+            assert result.exit_status == 0
+            assert 'Available commands:' in result.stdout and 'Goodbye.' in result.stdout
+    finally:
+        await server.stop()
+    assert not server.running
 
 
 @pytest.mark.asyncio

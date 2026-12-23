@@ -82,6 +82,20 @@ class ScriptedLLM:
         pass
 
 
+class InterruptibleLLM(ScriptedLLM):
+    """Hold the next model request after the scripted work was journaled."""
+
+    def __init__(self, script):
+        super().__init__(script)
+        self.waiting = asyncio.Event()
+
+    async def ask_tool(self, messages, tools, **kw):
+        if not self.script:
+            self.waiting.set()
+            await asyncio.Future()
+        return await super().ask_tool(messages, tools, **kw)
+
+
 @pytest.fixture
 def e2e(tmp_path, monkeypatch):
     """Fresh isolated environment: home, journal, project dir, agent."""
@@ -365,17 +379,16 @@ class TestEndToEndSuite:
         async def run_with_interrupt():
             from app.agent.shscode import SHSCode
             agent = SHSCode()
-            slow = ScriptedLLM([
+            slow = InterruptibleLLM([
                 ("tool", ("code_search", {"mode": "symbol", "query": "add"})),
                 ("tool", ("str_replace_editor", {
                     "command": "create", "path": "calc/new.py",
                     "file_text": "x = 1\n"})),
-            ] + [("tool", ("code_search", {"mode": "symbol", "query": "add"}))
-                 for _ in range(500)])
+            ])
             agent.llm = slow
             agent._max_steps = 100
             task = asyncio.create_task(agent.run("long task"))
-            await asyncio.sleep(0.5)
+            await asyncio.wait_for(slow.waiting.wait(), timeout=30)
             task.cancel()                      # TEST 12: interrupt
             try:
                 await task
@@ -474,15 +487,6 @@ class TestCrashRecovery:
 
         async def crash_mid_run():
             from app.agent.shscode import SHSCode
-            second_turn = asyncio.Event()
-
-            class InterruptibleLLM(ScriptedLLM):
-                async def ask_tool(self, messages, tools, **kw):
-                    if self.prompts:
-                        second_turn.set()
-                        await asyncio.Future()  # interrupt during the next model request
-                    return await super().ask_tool(messages, tools, **kw)
-
             agent = SHSCode()
             agent.llm = InterruptibleLLM([
                 ("tool", ("str_replace_editor", {
@@ -492,7 +496,7 @@ class TestCrashRecovery:
             agent._max_steps = 50
             task = asyncio.create_task(agent.run("task that will crash"))
             # Wait for the write to be journaled even on a busy/emulated CPU.
-            await asyncio.wait_for(second_turn.wait(), timeout=30)
+            await asyncio.wait_for(agent.llm.waiting.wait(), timeout=30)
             task.cancel()
             try:
                 await task

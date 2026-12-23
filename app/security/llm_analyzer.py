@@ -80,24 +80,10 @@ Context: {context}
 LLMCaller = Callable[[str, str], str]
 
 
-def _default_llm_caller(system_prompt: str, user_prompt: str) -> str:
-    """
-    Default LLM caller that attempts to use the SHS Code LLM layer.
-
-    Falls back to returning a LOW-risk JSON if the LLM layer is not
-    configured or available.  This ensures the analyzer never crashes
-    due to missing LLM infrastructure.
-    """
-    try:
-        from app.llm.llm import ask_llm  # type: ignore[import-untyped]
-        return ask_llm(system_prompt, user_prompt)
-    except ImportError:
-        pass
-    except Exception:
-        pass
-
-    # Fallback: return a safe LOW assessment without calling the LLM
-    return json.dumps({"risk": "LOW", "reason": "LLM unavailable; defaulted to LOW"})
+def _default_llm_caller(system_prompt: str, user_prompt: str, *, timeout_s: float) -> str:
+    """Propagate failures to analyze() so the selected fallback policy applies."""
+    from app.llm.llm import ask_llm
+    return ask_llm(system_prompt, user_prompt, timeout_s=timeout_s)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -133,7 +119,8 @@ class LLMSecurityAnalyzer(SecurityAnalyzerBase):
         timeout_s: float = 10.0,
     ) -> None:
         super().__init__()
-        self._llm_caller = llm_caller or _default_llm_caller
+        from functools import partial
+        self._llm_caller = llm_caller or partial(_default_llm_caller, timeout_s=timeout_s)
         self._fallback_risk = fallback_risk
         self._max_calls = max_calls
         self._timeout_s = timeout_s
