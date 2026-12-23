@@ -10,6 +10,8 @@ Supports:
 from __future__ import annotations
 import asyncio
 import json
+import threading
+import weakref
 from typing import Iterator, List, Optional
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -32,16 +34,23 @@ def _load_gguf(model_path: str, n_ctx: int = 4096, n_gpu_layers: int = 0):
 # v3.1 FIX (model leak): every agent instance loaded the FULL GGUF model
 # into RAM again (server/cron/delegate create agents per request → N copies
 # → OOM). Module-level cache keyed by (path, n_ctx, n_gpu_layers).
-_GGUF_CACHE: dict = {}
+class _SharedModel:
+    def __init__(self, model_path: str, n_ctx: int, n_gpu_layers: int):
+        self.llm = _load_gguf(model_path, n_ctx, n_gpu_layers)
+
+
+_GGUF_CACHE = weakref.WeakValueDictionary()
+_GGUF_LOCK = threading.Lock()
 
 
 def _load_gguf_cached(model_path: str, n_ctx: int, n_gpu_layers: int):
     key = (str(model_path), int(n_ctx), int(n_gpu_layers))
-    if key in _GGUF_CACHE:
-        return _GGUF_CACHE[key]
-    llama = _load_gguf(model_path, n_ctx, n_gpu_layers)
-    _GGUF_CACHE[key] = llama
-    return llama
+    with _GGUF_LOCK:
+        model = _GGUF_CACHE.get(key)
+        if model is None:
+            model = _SharedModel(*key)
+            _GGUF_CACHE[key] = model
+        return model
 
 
 class GGUFRouter:
@@ -49,14 +58,15 @@ class GGUFRouter:
 
     def __init__(self, model_path: str, n_ctx: int = 4096,
                  n_gpu_layers: int = 0):
-        self._cache_key = (str(model_path), int(n_ctx), int(n_gpu_layers))
-        self.llm = _load_gguf_cached(model_path, n_ctx, n_gpu_layers)
+        self._model = _load_gguf_cached(model_path, n_ctx, n_gpu_layers)
+
+    @property
+    def llm(self):
+        return self._model.llm if self._model else None
 
     # v3.1: release the shared model only when the LAST user is gone.
     def release(self) -> None:
-        if _GGUF_CACHE.get(self._cache_key) is self.llm:
-            _GGUF_CACHE.pop(self._cache_key, None)
-        self.llm = None
+        self._model = None
 
     def _parse_tool_calls_from_text(self, text: str) -> list:
         """Extract tool calls from text when native tool calling fails."""

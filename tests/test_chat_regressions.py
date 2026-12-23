@@ -243,13 +243,16 @@ def test_provider_env(tmp_path, monkeypatch):
 
 def test_gguf_cold_load(monkeypatch):
     from app.llm import offline_router as router
-    monkeypatch.setattr(router, '_GGUF_CACHE', {})
     monkeypatch.setattr(router, '_load_gguf', lambda *args: object())
     a = router.GGUFRouter('test.gguf')
     b = router.GGUFRouter('test.gguf')
     assert a.llm is b.llm
     a.release()
+    c = router.GGUFRouter('test.gguf')
+    assert c.llm is b.llm
     b.release()
+    c.release()
+    assert ('test.gguf', 4096, 0) not in router._GGUF_CACHE
 
 
 def test_migration_workspace(tmp_workspace, monkeypatch):
