@@ -586,8 +586,22 @@ class TestCronJobId:
 
 
 class TestNodeExecuteTimeoutKill:
+    @pytest.fixture
+    def node_child(self, monkeypatch):
+        import shutil
+        if not shutil.which('node'):
+            pytest.skip('Node.js unavailable')
+        child = asyncio.Queue()
+        start = asyncio.create_subprocess_exec
+        async def capture(*args, **kwargs):
+            proc = await start(*args, **kwargs)
+            child.put_nowait(proc)
+            return proc
+        monkeypatch.setattr(asyncio, 'create_subprocess_exec', capture)
+        return child
+
     @pytest.mark.asyncio
-    async def test_timeout_kills_orphan(self):
+    async def test_timeout_kills_orphan(self, node_child):
         from app.tool.node_execute import NodeExecute
         tool = NodeExecute()
         code = "setInterval(() => {}, 1000); setTimeout(() => {}, 60000)"
@@ -598,15 +612,22 @@ class TestNodeExecuteTimeoutKill:
         assert "Timed out" in (result.error or "")
         assert elapsed < 8, "timeout must return promptly"
         # no orphan: the node process must be dead by now (killed + waited)
-        import subprocess
+        assert node_child.get_nowait().returncode is not None
+
+    @pytest.mark.asyncio
+    async def test_cancellation_reaps_child(self, node_child):
+        from app.tool.node_execute import NodeExecute
+        task = asyncio.create_task(NodeExecute().execute('setInterval(() => {}, 1000)'))
+        proc = await asyncio.wait_for(node_child.get(), 5)
         try:
-            out = subprocess.run(
-                ["pgrep", "-f", "node.*\\.js"],
-                capture_output=True, text=True, timeout=5)
-            orphans = [l for l in out.stdout.splitlines() if l.strip()]
-            assert not orphans, f"orphan node processes: {orphans}"
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            pass
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert proc.returncode is not None
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
 
 
 class TestExecutorLockReleaseOnTimeout:

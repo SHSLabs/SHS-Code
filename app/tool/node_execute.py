@@ -32,14 +32,16 @@ class NodeExecute(BaseTool):
                 )
                 try:
                     stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-                except asyncio.TimeoutError:
+                except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
                     # v3.1 leak fix: kill + reap the orphan process; an unclosed
                     # transport also caused "Event loop is closed" noise at exit.
                     try:
                         proc.kill()
-                        await proc.wait()
                     except ProcessLookupError:
                         pass
+                    await proc.communicate()
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise
                     return ToolResult(error=f"Timed out after {timeout}s")
                 out = stdout.decode()
                 err = stderr.decode()

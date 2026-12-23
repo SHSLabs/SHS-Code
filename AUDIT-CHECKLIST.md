@@ -31,7 +31,7 @@ Installed `pip install '.[test]'` into a new venv, ran console scripts outside t
 |M2|P1 BROKEN|`mcp/client.py:126,164,180`: bad discovery, EOF and stdio isError treated as successes; only first text block read. `agent/shscode.py:267-302` retains disconnected proxy on follow-up.|Open|
 |R1|P0 BROKEN|`agent/orchestrator.py:382-410`: `shscode-multi --mode plan 'Hi FAIL401'` reports APPROVED and ✓ Engineer for provider error, duplicates final, overwrites state/steps.|Open|
 |R2|P1 BROKEN|POST `/multi-agent` roles `["qa"]` short prompt returns Engineer. `orchestrator.py:165,225-236,432`: small ignores session, subsets count absent dependencies, skipped stage never signals downstream (hang).|Open|
-|T1|P2 BROKEN|`tests/test_v31_perfection.py:603` checks every `node.*.js` on host, failed with two unrelated PIDs during browser setup. Tool cancellation lacks process reap (`tool/node_execute.py:34`).|Open|
+|T1|P2 BROKEN|`tests/test_v31_perfection.py:603` checks every `node.*.js` on host, failed with two unrelated PIDs during browser setup. Tool cancellation lacks process reap (`tool/node_execute.py:34`).|WORKS: `TestNodeExecuteTimeoutKill` targeted child return codes; cancellation left PID 12899 live before, both timeout and cancellation pass after|
 
 Chromium baseline with CDN blocked: `marked is not defined`, draft lost, Enter did nothing, Clear kept old socket. WS probe: cancel false during delayed request; 5,124 characters cut to 4,000. Detached CLI printed `detached-84cb02`, then used `9e238d63-5bf`. After a runtime restart `/tmp` was cleared; use `~/.cache/shs-audit/bin/python` and isolated `~/.cache/shs-probes` for checks.
 
