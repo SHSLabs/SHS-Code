@@ -712,6 +712,10 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
         agent.memory.add(Message.system(summary))
         await j.task_update(tid, status="in_progress")
         agent._journal_task_id = tid
+        agent._resume_requested = True
+        if t.get('session_id'):
+            agent._session_id = t['session_id']
+        runtime['last_prompt'] = t.get('goal') or ''
         # SHS Code Phase 2 (spec §26): recover subagent state for this task
         try:
             from app.subagents import mark_interrupted_subagents, list_subagents, render_subagents
@@ -1945,22 +1949,14 @@ async def _handle_sessions(arg: str, agent=None, session_id: str = "") -> str:
         from app.db.session import SessionDB
         db = SessionDB()
         try:
-            sessions = await db.get_sessions(limit=100)
-            target = next((s for s in sessions if s["id"] == subarg.strip()), None)
+            target = await db.get_session(subarg.strip())
             if not target:
                 return f"No session {subarg.strip()}."
-            # preserve current session state before switching
-            if session_id:
-                await db.close_session(session_id, state="paused", step_count=0)
-            await db.log_message(subarg.strip(), "system",
-                                  "Session switched back into (context in journal/agent memory).")
-            db.close()
-            return (f"Switched to session {subarg.strip()}.\n"
-                    f"Goal: {(target.get('goal') or '')[:60]}\n"
-                    f"Use /resume to restore that session's task context, or /branch to fork it.")
+            return f"SWITCH_SESSION:{target['id']}"
         except Exception as e:
-            db.close()
             return f"Switch failed: {e}"
+        finally:
+            db.close()
 
     if subcmd == "rename":
         toks = subarg.split(None, 1)
@@ -2080,7 +2076,7 @@ async def _execute_background_task(task_entry) -> str:
 # Main interactive loop — persistent autonomous coding shell
 # ──────────────────────────────────────────────────────────────────────────────
 
-async def _interactive_loop(skin_name: str = "default") -> None:
+async def _interactive_loop(skin_name: str = "default", session_id=None, continue_last=False) -> None:
     from app.agent.shscode import SHSCode
     from app.config import Config
     from app.task_queue import TaskQueue
@@ -2089,9 +2085,20 @@ async def _interactive_loop(skin_name: str = "default") -> None:
 
     skin = _get_skin(skin_name)
     cfg = Config.get()
-    agent = SHSCode()
-    session_id = ""
-    pt_session = _get_session()
+    if session_id or continue_last:
+        from app.db.session import SessionDB
+        db = SessionDB()
+        try:
+            row = await (db.get_session(session_id) if session_id else db.latest_session())
+            session_id = row['id'] if row else None
+            if not row:
+                _print_message('system', 'Session not found — starting a new session.', skin)
+        finally:
+            db.close()
+    agent = SHSCode(session_id=session_id)
+    session_id = session_id or ''
+    interactive = sys.stdin.isatty()
+    pt_session = _get_session() if interactive else None
     completer = _get_completer()
 
     # runtime state shared with slash commands (pause/stop/continue)
@@ -2099,6 +2106,7 @@ async def _interactive_loop(skin_name: str = "default") -> None:
 
     # Initialize task queue for background execution
     task_queue = TaskQueue(max_workers=1)
+    runtime['task_queue'] = task_queue
     task_queue.set_executor(_execute_background_task)
 
     # ── SHS Code startup recovery (spec §9, §42) ─────────────────────────
@@ -2194,24 +2202,27 @@ async def _interactive_loop(skin_name: str = "default") -> None:
 
         # Handle slash commands
         if user_input.startswith("/"):
+            active = runtime.get('current_run_task')
+            if active and not active.done() and user_input.split()[0].lower() in (
+                    '/new', '/resume', '/sessions', '/model', '/provider', '/compress'):
+                _print_message('system', 'Wait for this run or use /stop before changing sessions or settings.', skin)
+                continue
             try:
                 result = await _handle_slash(
-                    user_input, agent=agent, session_id=session_id,
+                    user_input, agent=agent, session_id=agent._session_id or session_id,
                     task_queue=task_queue, runtime=runtime,
                 )
             except Exception as e:
                 result = f"Command error: {e}"
             if result == "EXIT":
                 break
-            if result == "NEW_SESSION":
+            if result == "NEW_SESSION" or (isinstance(result, str) and result.startswith('SWITCH_SESSION:')):
                 await agent.cleanup()
-                ActivityBus.unsubscribe_all()
-                agent = SHSCode()
-                new_printer = _make_activity_printer(skin, enabled=True)
-                ActivityBus.subscribe(new_printer)
-                runtime["activity_printer"] = new_printer
-                session_id = ""
-                _print_message("system", "New session started. (Persistent memory and journal remain on disk.)", skin)
+                session_id = result.partition(':')[2]
+                agent = SHSCode(session_id=session_id or None)
+                runtime['last_prompt'] = ''
+                _print_message('system', f'Switched to session {session_id}.' if session_id else
+                               'New session started. Persistent memory and journal remain on disk.', skin)
                 continue
             if isinstance(result, str) and result.startswith("SPAWN_TASK:"):
                 # FIX (audit bug #2): SPAWN_TASK sentinel was never executed.
@@ -2230,9 +2241,6 @@ async def _interactive_loop(skin_name: str = "default") -> None:
         # flight — /pause and /stop could only ever print "No run in
         # progress.". Prompts now run concurrently with the input loop and
         # slash commands keep working DURING execution.
-        _print_message("user", user_input, skin)
-        runtime["last_prompt"] = user_input
-
         active = runtime.get("current_run_task")
         if active is not None and not active.done():
             _print_message("system",
@@ -2240,8 +2248,12 @@ async def _interactive_loop(skin_name: str = "default") -> None:
                            "or wait for it to finish before sending a new prompt.", skin)
             continue
 
+        _print_message("user", user_input, skin)
+        runtime["last_prompt"] = user_input
         runtime["current_run_task"] = asyncio.create_task(
             _run_prompt(agent, user_input, skin, runtime))
+        if not interactive:
+            await runtime['current_run_task']
 
     # Wait for any active run to settle before shutdown (bounded).
     active = runtime.get("current_run_task")
@@ -2460,7 +2472,7 @@ def main() -> None:
                     row = await SessionDB().latest_session()
                     if row is not None and row.get("state") != "running":
                         try:
-                            age_s = max(0.0, _time.time() - float(row.get("started_at") or 0))
+                            age_s = max(0.0, _time.time() - float(row.get('ended_at') or row.get("started_at") or 0))
                         except Exception:
                             age_s = float("inf")
                         if age_s <= 30 * 60:
@@ -2536,7 +2548,8 @@ def main() -> None:
     else:
         # Interactive shell mode: SHSCode (persistent autonomous environment)
         try:
-            asyncio.run(_interactive_loop(skin_name=args.skin))
+            asyncio.run(_interactive_loop(skin_name=args.skin, session_id=args.session,
+                                          continue_last=args.continue_last))
         except KeyboardInterrupt:
             print("\nGoodbye. Run 'SHSCode' again — your state is saved.")
 

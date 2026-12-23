@@ -306,6 +306,17 @@ class BaseAgent(ABC):
         if self.state != AgentState.IDLE:
             raise RuntimeError(f"Agent not idle (state={self.state})")
 
+        # A new prompt in a live conversation has its own journal and plan.
+        # /resume explicitly supplies the task to keep (possibly the last one).
+        if (self._journal_task_id and self._journal_task_id == getattr(self, '_previous_task_id', None)
+                and not getattr(self, '_resume_requested', False)):
+            self._journal_task_id = None
+            self._plan_graph = None
+        self._resume_requested = False
+        self.memory.messages = [m for m in self.memory.messages if not (
+            m.role == Role.SYSTEM and (m.content == _CHAT_MODE_DIRECTIVE
+            or (m.content or '').startswith('PERSISTENT MEMORY (recalled,')
+            or (not self._plan_graph and (m.content or '').startswith('IMPLEMENTATION PLAN'))))]
         self.state = AgentState.RUNNING
         self._step_count = 0
         self._tool_call_count = 0
@@ -441,8 +452,12 @@ class BaseAgent(ABC):
             # restart never loses it.
             await self._recall_long_term_memory(prompt)
 
-            if self._injected_session_id:
+            if self._session_id:
+                # History is already present on a reused interactive agent.
+                await self.db.resume_session(self._session_id)
+            elif self._injected_session_id:
                 self._session_id = self._injected_session_id
+                await self.db.resume_session(self._session_id)
                 # v3.0 CONVERSATION CONTINUITY (benchmark task-01/task-25
                 # root-cause fix): a one-shot run continuing an existing
                 # session used to start from an EMPTY context — turn 2 of
@@ -706,6 +721,7 @@ class BaseAgent(ABC):
                         goal=prompt, provider=provider, model=model)
                 except Exception as e:
                     logger.debug(f"[Journal] final update failed (non-fatal): {e}")
+            self._previous_task_id = self._journal_task_id
             await self._store_long_term_memory(prompt, results)
             # SHS Code FIX (registry regression): ALWAYS close the session —
             # including server-INJECTED sessions. Previously injected sessions
@@ -998,10 +1014,8 @@ class BaseAgent(ABC):
                 text = (m["content"] or "").strip()
                 if not text:
                     continue
-                # skip the row that IS this run's new prompt (the DB write
-                # can land before injection when message logging races)
-                if new_prompt and text == new_prompt and m["role"] == "user":
-                    continue
+                # The new prompt is persisted only after replay. Identical
+                # earlier questions still belong to their original turns.
                 role = (Role.USER if m["role"] == "user" else Role.ASSISTANT)
                 # v3.1: 800 chars truncated recalled answers — final answers
                 # persist up to 4000 chars; replay must not cut them shorter.

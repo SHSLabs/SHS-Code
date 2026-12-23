@@ -254,6 +254,16 @@ class SessionDB:
         return await self.create_session(goal, row[1], row[2],
                                          parent_session_id=parent_session_id)
 
+    async def resume_session(self, session_id: str) -> None:
+        """Reopen a conversation for a new turn without losing its history."""
+        def _resume():
+            def update(conn):
+                with conn:
+                    conn.execute("UPDATE sessions SET state='running', ended_at=NULL, "
+                                 "step_count=0, error=NULL WHERE id=?", (session_id,))
+            self._execute_query(update)
+        await _with_retry(_resume)
+
     async def close_session(self, session_id: str, state: str = "finished",
                              step_count: int = 0,
                              error: Optional[str] = None) -> None:
@@ -468,26 +478,17 @@ class SessionDB:
         return msgs
 
     async def latest_session(self, include_interrupted: bool = True) -> Optional[dict]:
-        """Most recently started session in this workspace (for --continue).
-
-        v3.1 FIX: previously picked the newest row REGARDLESS of state — a
-        session 'running' in another live process could be attached (interleaved
-        messages from two processes). Now prefers interrupted/finished/error
-        sessions and only falls back to a running row when nothing else exists.
-        """
-        _PREFERRED = ("interrupted", "finished", "error")
+        """Prefer the most recently active closed conversation for --continue."""
 
         def _get():
             def _do(conn):
-                rows = conn.execute(
+                return conn.execute(
                     "SELECT id, goal, agent_name, mode, parent_session_id,"
                     " started_at, ended_at, state, step_count, error"
-                    " FROM sessions ORDER BY started_at DESC LIMIT 50"
-                ).fetchall()
-                for r in rows:
-                    if r[7] in _PREFERRED:
-                        return r
-                return rows[0] if rows else None
+                    " FROM sessions WHERE state != 'archived' AND (? OR state != 'interrupted')"
+                    " ORDER BY state='running', COALESCE(ended_at, started_at) DESC, rowid DESC LIMIT 1",
+                    (include_interrupted,),
+                ).fetchone()
             return self._execute_query(_do)
         try:
             row = await _with_retry(_get)

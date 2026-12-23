@@ -850,6 +850,7 @@ class LLM:
         self._provider = (cfg.llm.provider or "").lower()
         self._model = cfg.llm.model or ""
         self._base_url = cfg.llm.base_url or ""
+        self._backend_closed = False
 
     # ------------------------------------------------------------------
     # SHS Code — live provider/model switching WITHOUT losing context
@@ -862,6 +863,7 @@ class LLM:
 
         v3.1: also handles SDK backends (OpenAI/Anthropic httpx pools via
         their new cleanup()) and GGUF routers (release() the shared model)."""
+        self._backend_closed = hasattr(self._backend, 'cleanup') or hasattr(self._backend, 'release')
         try:
             if hasattr(self._backend, "cleanup"):
                 await self._backend.cleanup()
@@ -897,6 +899,7 @@ class LLM:
 
         await self.cleanup_backend()
         self._backend = self._build_backend(cfg)
+        self._backend_closed = False
         self._pool = self._build_pool(cfg)
         self._max_retries = max(1, int(llmc.max_retries or MAX_RETRIES))
         self._provider = (llmc.provider or "").lower()
@@ -931,6 +934,7 @@ class LLM:
             if kwargs.get("api_key") is not ... and kwargs.get("api_key") is not None:
                 llmc.api_key = str(kwargs["api_key"]).strip()
             self._backend = self._build_backend(cfg)
+            self._backend_closed = False
             self._pool = self._build_pool(cfg)
             self._provider = (llmc.provider or "").lower()
             self._model = llmc.model or ""
@@ -1112,6 +1116,15 @@ class LLM:
         model actually served the call. Message history is never mutated,
         so context survives across fallback attempts.
         """
+        # Agent cleanup closes SDK connection pools after every run. Reopen
+        # lazily on the next turn, keeping the conversation and token budget.
+        if getattr(self, '_backend_closed', False):
+            cfg = Config.get()
+            self._backend = self._build_backend(cfg)
+            self._pool = self._build_pool(cfg)
+            self._provider, self._model = cfg.llm.provider, cfg.llm.model
+            self._base_url = cfg.llm.base_url or ''
+            self._backend_closed = False
         primary = self._model
         fallbacks = self._fallback_models()
         if not fallbacks:

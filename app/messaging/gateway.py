@@ -7,6 +7,7 @@ AgentRouter is not configured.
 """
 import asyncio
 from collections import OrderedDict
+from weakref import WeakValueDictionary
 from typing import Callable, Optional
 from app.messaging.base import BaseMessagingAdapter, IncomingMessage
 from app.messaging.telegram import TelegramAdapter
@@ -76,6 +77,7 @@ class MessagingGateway:
             TwitchAdapter(),
         ]
         self._agent_cache: OrderedDict = OrderedDict()
+        self._turn_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._last_active: dict[str, float] = {}
         self._approval_pending: dict[str, dict] = {}
         # AgentRouter for per-channel multi-agent routing
@@ -106,6 +108,12 @@ class MessagingGateway:
         logger.warning(f"[Gateway] No adapter for platform: {platform}")
 
     async def _default_handler(self, msg: IncomingMessage) -> None:
+        # Keep messages in order per conversation; other channels can run
+        # concurrently. Waiters retain the lock until the last turn exits.
+        async with self._turn_locks.setdefault(msg.session_key, asyncio.Lock()):
+            await self._handle_turn(msg)
+
+    async def _handle_turn(self, msg: IncomingMessage) -> None:
         logger.info(f"[Gateway] Message from {msg.platform}/{msg.user_id}: {msg.text[:80]}")
         # Use AgentRouter if available, otherwise fall back to legacy cache
         if self._use_router and self._router:

@@ -1,5 +1,12 @@
 """Regressions observed with real CLI and web conversations."""
 import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -18,3 +25,108 @@ def test_rich_prompt_is_literal(capsys):
     from app.cli import SKINS, _print_message
     _print_message('user', 'Use [red] and [/x]', SKINS['default'])
     assert 'Use [red] and [/x]' in capsys.readouterr().out
+
+
+@pytest.fixture
+def provider(tmp_path):
+    """Local HTTP boundary for the real SDK, SSE parser and subprocess CLI."""
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers['content-length'])))
+            requests.append(data)
+            user = next(m['content'] for m in reversed(data['messages']) if m['role'] == 'user')
+            if 'FAIL401' in user:
+                self.send_error(401)
+                return
+            self.send_response(200)
+            reply = 'Answer: ' + user
+            if data.get('stream') and 'JSONONLY' not in user:
+                self.send_header('content-type', 'text/event-stream')
+                self.end_headers()
+                for text in ('Answer: ', user):
+                    frame = {'choices': [{'index': 0, 'delta': {'content': text}}]}
+                    self.wfile.write(f'data: {json.dumps(frame)}\n\n'.encode())
+                self.wfile.write(b'data: [DONE]\n\n')
+            else:
+                self.send_header('content-type', 'application/json')
+                self.end_headers()
+                msg = {'role': 'assistant', 'content': reply}
+                self.wfile.write(json.dumps({'id': 'local', 'model': 'test', 'created': 1,
+                    'object': 'chat.completion', 'choices': [{'index': 0, 'message': msg,
+                    'finish_reason': 'stop'}]}).encode())
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f'http://127.0.0.1:{server.server_port}/v1'
+    try:
+        yield url, requests
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def cli(tmp_path, *args, stdin='', module='app'):
+    return subprocess.run([sys.executable, '-m', module, *args], cwd=tmp_path,
+        env={'HOME': str(tmp_path), 'PATH': os.environ['PATH'],
+             'PYTHONPATH': str(Path(__file__).resolve().parents[1]), 'NO_COLOR': '1'},
+        input=stdin, text=True, capture_output=True, timeout=25)
+
+
+@pytest.mark.parametrize('backend', ['universal', 'openai'])
+def test_cli_three_turns(tmp_path, provider, backend):
+    url, requests = provider
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="{backend}"\nbase_url="{url}"\napi_key="test"\nmax_retries=1')
+    result = cli(tmp_path, stdin='Hi there\nHi again\n/status\n/exit\n')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count('Answer: Hi there') == result.stdout.count('Answer: Hi again') == 1, result.stdout
+    assert 'Session:   -' not in result.stdout
+    assert len(requests) == 2
+    assert sum(m['content'].startswith('CONVERSATION MODE:') for m in requests[1]['messages']) == 1
+    result = cli(tmp_path, '--continue', stdin='Hi again\n/exit\n')
+    assert result.returncode == 0 and 'Answer: Hi again' in result.stdout
+    dialogue = [m['content'] for m in requests[-1]['messages'] if m['role'] in ('user', 'assistant')]
+    assert dialogue == ['Hi there', 'Answer: Hi there', 'Hi again', 'Answer: Hi again', 'Hi again']
+    if backend == 'universal':
+        import re
+        sid = re.search(r'Session:\s+([\w-]+)', cli(tmp_path, '--continue', stdin='/status\n/exit\n').stdout)[1]
+        result = cli(tmp_path, '--session', sid, stdin=f'/new\nHello\n/sessions switch {sid}\nHi\n/exit\n')
+        assert f'Switched to session {sid}' in result.stdout
+        assert [m['content'] for m in requests[-1]['messages'] if m['role'] == 'user'] == [
+            'Hi there', 'Hi again', 'Hi again', 'Hi']
+
+
+async def test_gateway_concurrent_messages(tmp_workspace, monkeypatch):
+    from app.messaging.gateway import MessagingGateway
+    from app.agent.shscode import SHSCode
+    from app.schema import Message
+    gateway = MessagingGateway()
+    adapter = next(a for a in gateway._adapters if a.platform_name == 'webchat')
+    await adapter.start(gateway._default_handler)
+    queue = await adapter.register_connection('one')
+    agent = gateway._router.get_agent('webchat', 'one', 'one')
+    assert isinstance(agent, SHSCode)
+    async def answer(messages, **kwargs):
+        await asyncio.sleep(0)
+        return Message.assistant(next(m.content for m in reversed(messages) if m.role.value == 'user'))
+    monkeypatch.setattr(agent.llm, 'ask_tool', answer)
+    await asyncio.gather(*(adapter.receive_from_client('one', m) for m in ('Hi', 'Hello')))
+    await gateway.stop_all()
+    assert [queue.get_nowait()['text'] for _ in range(2)] == ['Hi', 'Hello']
+    assert len(await agent.db.get_sessions()) == 1
+    agent.db.close()
+
+
+async def test_latest_respects_archive_and_activity(tmp_db):
+    older = await tmp_db.create_session('old')
+    newer = await tmp_db.create_session('new')
+    await tmp_db.close_session(newer)
+    await tmp_db.close_session(older)
+    assert (await tmp_db.latest_session())['id'] == older
+    await tmp_db.archive_session(older)
+    await tmp_db.close_session(newer, state='interrupted')
+    assert await tmp_db.latest_session(include_interrupted=False) is None
