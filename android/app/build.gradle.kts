@@ -23,6 +23,7 @@ android {
         jniLibs.srcDir("../generated/jniLibs")
     }
     androidResources { noCompress += "shs" }
+    packaging.dex.useLegacyPackaging = true // Compress DEX for sideloading.
     packaging.jniLibs {
         useLegacyPackaging = true
         keepDebugSymbols += "**/lib*.so"
@@ -36,7 +37,7 @@ android {
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.documentfile:documentfile:1.1.0")
@@ -48,15 +49,26 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
 }
 
-val packCore by tasks.registering(Exec::class) {
+val packCore = tasks.register<Exec>("packCore") {
+    val runtimeUrl = providers.gradleProperty("androidRuntimeBaseUrl")
+        .orElse(providers.environmentVariable("SHS_ANDROID_RUNTIME_URL")).orElse("")
+    inputs.property("androidRuntimeBaseUrl", runtimeUrl)
+    environment("SHS_ANDROID_RUNTIME_URL", runtimeUrl.get())
     workingDir(rootDir)
     commandLine("python3", "runtime/pack.py", "core")
-    inputs.files(fileTree("../../app") { exclude("**/__pycache__/**") }, fileTree("../runtime"))
-    inputs.files(fileTree("../../providers"), fileTree("../..") { include("*.py", "*.toml", "LICENSE") })
-    inputs.file("../generated/assets/linux.shs")
+    inputs.files(fileTree("../../app") { exclude("**/__pycache__/**") }, fileTree("../runtime") {
+        include("base.py", "pack.py", "bridge.py", "gateway.py", "NOTICES.md", "requirements.lock", "debian.json")
+    })
+    inputs.files(fileTree("../..") {
+        include("providers/**", "docs/**", "src/**", "tests/**", "*.py", "*.toml", "LICENSE", "README.md",
+            "scripts/**", "desktop/**", "Dockerfile", "docker-compose.yml", "requirements.txt")
+        exclude("**/__pycache__/**")
+    })
+    inputs.file("../generated/payload/linux.shs")
+    inputs.file("src/main/assets/connections.json")
     inputs.dir("../generated/jniLibs/arm64-v8a")
     outputs.files("../generated/assets/core.shs", "../generated/assets/runtime.json")
 }
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+tasks.matching { (it.name.startsWith("merge") && it.name.endsWith("Assets")) || it.name == "testDebugUnitTest" }.configureEach {
     dependsOn(packCore)
 }

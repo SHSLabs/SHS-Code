@@ -11,9 +11,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tomllib
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from base import ANDROID, ASSETS, CACHE, NATIVE, ROOT, base, fetch
+from base import ANDROID, ASSETS, CACHE, NATIVE, PAYLOAD, ROOT, base, fetch
 
 REPO = ANDROID.parent
 HERE = ANDROID / 'runtime'
@@ -41,6 +41,7 @@ def dependencies():
     for url, digest in json.loads((HERE / 'debian.json').read_text()).values():
         package = fetch('https://deb.debian.org/debian/' + url, digest)
         subprocess.run(['dpkg-deb', '-x', package, ROOT], check=True)
+    restore_usr_merge()
     chrome = fetch('https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/'
                    'linux-arm64/chrome-headless-shell-linux-arm64.zip',
                    '92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9')
@@ -50,16 +51,34 @@ def dependencies():
     (browser / 'INSTALLATION_COMPLETE').touch()
 
 
+def restore_usr_merge():
+    # dpkg-deb -x of pre-usrmerge packages can replace /lib with a directory,
+    # hiding the guest ELF interpreter. Restore the base image's merged layout.
+    for name in ('lib', 'bin', 'sbin'):
+        path = ROOT / name
+        if not path.is_symlink():
+            shutil.copytree(path, ROOT / 'usr' / name, dirs_exist_ok=True, symlinks=True)
+            shutil.rmtree(path)
+            path.symlink_to('usr/' + name)
+    assert (ROOT / 'lib/ld-linux-aarch64.so.1').is_file()
+
+
 def archive(root, name):
-    ASSETS.mkdir(parents=True, exist_ok=True)
-    out = ASSETS / name
+    out = (PAYLOAD if name == 'linux.shs' else ASSETS) / name
+    out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix('.tmp')
     with ZipFile(tmp, 'w', ZIP_DEFLATED, compresslevel=5, strict_timestamps=False) as z:
         for f in sorted(root.rglob('*')):
             path = f.relative_to(root)
             if '__pycache__' in path.parts:
                 continue
-            if f.is_symlink():
+            if name == 'core.shs':
+                # The content hash controls upgrades. Build timestamps must not
+                # trigger a destructive reinstall of the user's Linux packages.
+                kind = 'D' if f.is_dir() else 'X' if f.stat().st_mode & 0o111 else 'F'
+                entry = ZipInfo(f'{kind}/{path}')
+                z.writestr(entry, b'' if f.is_dir() else f.read_bytes(), ZIP_DEFLATED)
+            elif f.is_symlink():
                 z.writestr('L/' + str(path), os.readlink(f))
             elif f.is_dir():
                 z.writestr('D/' + str(path), b'')
@@ -73,22 +92,26 @@ def core():
     for name in ('libproot.so', 'libloader.so'):
         if (NATIVE / name).read_bytes()[18:20] != b'\xb7\x00':
             raise ValueError('Expected AArch64: ' + name)
-    overlay = CACHE / 'overlay'
+    overlay = CACHE / 'next-overlay'
     shutil.rmtree(overlay, ignore_errors=True)
     project = overlay / 'opt/shs'
     # Ship every tracked implementation file, including entry scripts, skills,
     # migrations and the real GUI. Never glob local configs, build or test data.
-    paths = subprocess.check_output(['git', 'ls-files', 'app', 'src', 'providers', 'tests',
+    paths = subprocess.check_output(['git', 'ls-files', 'app', 'src', 'providers', 'tests', 'desktop',
+                                     'scripts', 'Dockerfile', 'docker-compose.yml', 'requirements.txt',
                                      'docs', 'LICENSE', 'README.md', 'pyproject.toml', 'main.py',
                                      'run*.py', 'config.toml'], cwd=REPO, text=True).splitlines()
     for path in paths:
         dst = project / path
         dst.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy(REPO / path, dst)
-    for name in ('bridge.py', 'requirements.lock', 'debian.json', 'NOTICES.md'):
+    for name in ('bridge.py', 'gateway.py', 'requirements.lock', 'debian.json', 'NOTICES.md'):
         shutil.copy(HERE / name, project / name)
+    shutil.copy(ANDROID / 'app/src/main/assets/connections.json', project / 'connections.json')
     scripts = tomllib.loads((project / 'pyproject.toml').read_text())['project']['scripts']
-    bindir = overlay / 'usr/local/bin'
+    scripts['shscode-gateway'] = 'gateway:main'
+    scripts['shscode-ssh'] = 'gateway:ssh_main'
+    bindir = project / 'bin'
     bindir.mkdir(parents=True)
     for name, fn in scripts.items():
         module, attr = fn.split(':')
@@ -96,12 +119,24 @@ def core():
         f.write_text(f'#!/usr/local/bin/python3\nfrom {module} import {attr}\nraise SystemExit({attr}())\n')
         f.chmod(0o755)
     archive(overlay, 'core.shs')
+    old = CACHE / 'old-overlay'
+    shutil.rmtree(old, ignore_errors=True)
+    if (CACHE / 'overlay').exists():
+        (CACHE / 'overlay').rename(old)
+    overlay.rename(CACHE / 'overlay')
     metadata = {}
-    for file in ('linux.shs', 'core.shs'):
-        with (ASSETS / file).open('rb') as f, ZipFile(f) as z:
+    if (ASSETS / 'linux.shs').exists():
+        raise ValueError('Move linux.shs out of the APK assets into generated/payload/')
+    for path in (PAYLOAD / 'linux.shs', ASSETS / 'core.shs'):
+        with path.open('rb') as f, ZipFile(f) as z:
             f.seek(0)
-            metadata[file] = {'sha256': hashlib.file_digest(f, 'sha256').hexdigest(),
-                              'bytes': sum(i.file_size for i in z.infolist()), 'entries': len(z.infolist())}
+            metadata[path.name] = {'sha256': hashlib.file_digest(f, 'sha256').hexdigest(),
+                                   'size': path.stat().st_size, 'bytes': sum(i.file_size for i in z.infolist()),
+                                   'entries': len(z.infolist())}
+    base_url = os.getenv('SHS_ANDROID_RUNTIME_URL', '').rstrip('/')
+    metadata['linux.shs']['url'] = (
+        base_url if base_url.endswith('/linux.shs') else base_url + '/linux.shs' if base_url else ''
+    )
     (ASSETS / 'runtime.json').write_text(json.dumps(metadata, indent=2))
 
 

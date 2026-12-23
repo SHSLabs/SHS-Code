@@ -13,6 +13,7 @@ ANDROID = Path(__file__).resolve().parents[1]
 CACHE = Path(os.getenv('SHS_ANDROID_CACHE', Path.home() / '.cache/shs-android'))
 ROOT = CACHE / 'guest'
 ASSETS = ANDROID / 'generated/assets'
+PAYLOAD = ANDROID / 'generated/payload'
 NATIVE = ANDROID / 'generated/jniLibs/arm64-v8a'
 # docker.io/library/python:3.12.16-bookworm, linux/arm64/v8
 IMAGE = 'b70cca9f158fd2301d0bba6dcb356ab087dff4f15ebe4fd7d8041bfa4926f77e'
