@@ -29,6 +29,7 @@ from typing import Any, Optional
 
 from app.logger import logger
 from app.schema import ToolResult
+from app.tool._process import start_process, stop_process
 from app.tool.base import BaseTool
 
 
@@ -40,16 +41,13 @@ IS_WINDOWS = sys.platform == "win32"
 IS_TERMUX  = not IS_WINDOWS and shutil.which("termux-info") is not None
 
 
-def _shell_cmd() -> str:
+def _shell_cmd() -> list[str]:
     if IS_WINDOWS:
-        return "powershell.exe -NoProfile -NonInteractive -Command -"
+        return ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-']
     bash = shutil.which("bash")
     if bash:
-        return f"{bash} --norc --noprofile"
-    zsh = shutil.which("zsh")
-    if zsh:
-        return zsh
-    return "sh"
+        return [bash, '--norc', '--noprofile']
+    return [shutil.which('zsh') or 'sh']
 
 
 def _sentinel_cmd(sentinel: str) -> str:
@@ -284,37 +282,18 @@ class Bash(BaseTool):
 
     async def _ensure_process(self) -> asyncio.subprocess.Process:
         if self._process is None or self._process.returncode is not None:
-            self._process = await asyncio.create_subprocess_shell(
-                _shell_cmd(),
+            self._process = await start_process(
+                *_shell_cmd(),
                 stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
         return self._process
 
     async def _reset_process(self) -> None:
-        if self._process and self._process.returncode is None:
-            try:
-                self._process.terminate()
-                await asyncio.wait_for(self._process.wait(), timeout=3)
-            except Exception:
-                try:
-                    self._process.kill()
-                except Exception:
-                    pass
-        # SHS Code FIX (one-shot leak regression): terminate/wait reaps the
-        # child process but does NOT close the pipe transports. The stdin
-        # writer transport stayed open, was finalized by GC AFTER the event
-        # loop closed, and printed "Event loop is closed" on every one-shot
-        # exit. Close the transport explicitly while the loop is still alive.
-        if self._process is not None:
-            transport = getattr(self._process, "_transport", None)
-            if transport is not None:
-                try:
-                    transport.close()
-                except Exception:
-                    pass
-        self._process = None
+        proc, self._process = self._process, None
+        if proc is not None:
+            # Interrupt the whole group only when a command is in flight.
+            await stop_process(proc, interrupt=self._lock.locked())
 
     async def cleanup(self) -> None:
         await self._reset_process()

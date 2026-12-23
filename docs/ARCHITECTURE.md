@@ -173,7 +173,7 @@ result2 = await bash.execute(command="ls -la")  # still in /app
 
 **File:** `app/tool/python_execute.py`
 
-Runs Python code in a fresh `multiprocessing.Process` — completely isolated from the host Python environment, with a 2 GB virtual memory rlimit applied inside the subprocess.
+Runs code in a fresh interpreter using the agent's Python executable. The parent reads stdout and stderr while the child runs. The child sets a 2 GB virtual memory limit on platforms that support it. It has access to the working directory and environment.
 
 | Feature | Detail |
 |---|---|

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+from app.tool._process import run_process
 from app.tool.base import BaseTool
 from app.schema import ToolResult
 
@@ -25,28 +26,9 @@ class NodeExecute(BaseTool):
                 f.write(code)
                 tmp = f.name
             try:
-                proc = await asyncio.create_subprocess_exec(
-                    "node", tmp,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                try:
-                    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-                except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
-                    # v3.1 leak fix: kill + reap the orphan process; an unclosed
-                    # transport also caused "Event loop is closed" noise at exit.
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    await proc.communicate()
-                    if isinstance(exc, asyncio.CancelledError):
-                        raise
-                    return ToolResult(error=f"Timed out after {timeout}s")
-                out = stdout.decode()
-                err = stderr.decode()
-                if proc.returncode != 0:
-                    return ToolResult(output=out, error=err or f"Exit {proc.returncode}")
+                status, out, err = await run_process('node', tmp, timeout=timeout)
+                if status != 0:
+                    return ToolResult(output=out, error=err or f"Exit {status}")
                 return ToolResult(output=out or "(no output)")
             finally:
                 os.unlink(tmp)

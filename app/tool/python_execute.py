@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 """
-PythonExecute — isolated Python code execution via multiprocessing.
+PythonExecute — Python code execution in a separate interpreter.
 
 Runtime philosophy: TASK-COMPLETE, NOT TIME-BOXED.
   The agent runs until the work is done — period.
@@ -11,7 +11,7 @@ Runtime philosophy: TASK-COMPLETE, NOT TIME-BOXED.
   There is no DEFAULT and no MAX cap.
 
 Isolation:
-  Each execution runs in a separate multiprocessing.Process (own memory space).
+  Each execution runs in a fresh child process (own memory space).
   2 GB virtual memory rlimit applied (prevents OOM from killing the host).
 
 Output:
@@ -26,15 +26,11 @@ Permitted (everything else):
   filesystem operations, subprocesses, long computations.
 """
 
-import asyncio
-import multiprocessing
-import queue
 import sys
-import traceback
-from io import StringIO
 from typing import Any, Optional
 
 from app.schema import ToolResult
+from app.tool._process import run_process
 from app.tool.base import BaseTool
 
 
@@ -46,34 +42,19 @@ MAX_MEMORY_BYTES = 2 * 1024 * 1024 * 1024   # 2 GB virtual memory
 
 
 # ---------------------------------------------------------------------------
-# Worker subprocess — runs inside a separate process
+# Run in a fresh interpreter, without forking the threaded agent. Send the
+# source on stdin so code size is independent of the OS argument limit.
 # ---------------------------------------------------------------------------
 
-def _worker(code: str, result_queue: multiprocessing.Queue) -> None:
-    try:
-        import resource
-        resource.setrlimit(resource.RLIMIT_AS, (MAX_MEMORY_BYTES, MAX_MEMORY_BYTES))
-    except Exception:
-        pass
-
-    old_stdout, old_stderr = sys.stdout, sys.stderr
-    sys.stdout = buf_out = StringIO()
-    sys.stderr = buf_err = StringIO()
-    try:
-        exec(compile(code, "<shscode>", "exec"), {"__name__": "__main__"})
-        out = buf_out.getvalue()
-        err = buf_err.getvalue()
-    except SystemExit as e:
-        out = buf_out.getvalue()
-        err = f"SystemExit({e.code})" if e.code else ""
-    except Exception:
-        out = buf_out.getvalue()
-        err = traceback.format_exc()
-    finally:
-        sys.stdout = old_stdout
-        sys.stderr = old_stderr
-
-    result_queue.put({"output": out, "error": err or None})
+_WORKER = f'''
+import sys
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, ({MAX_MEMORY_BYTES}, {MAX_MEMORY_BYTES}))
+except (ImportError, AttributeError, OSError, ValueError):
+    pass
+exec(compile(sys.stdin.read(), '<shscode>', 'exec'), {{'__name__': '__main__'}})
+'''
 
 
 # ---------------------------------------------------------------------------
@@ -117,40 +98,11 @@ class PythonExecute(BaseTool):
         timeout: Optional[int] = None,
         **_: Any,
     ) -> ToolResult:
-        result_queue: multiprocessing.Queue = multiprocessing.Queue()
-        proc = multiprocessing.Process(
-            target=_worker, args=(code, result_queue), daemon=True
-        )
-        proc.start()
-
-        # SHS Code FIX (event-loop starvation): proc.join() is SYNCHRONOUS —
-        # a long-running worker (timeout=None allows hours) blocked the whole
-        # asyncio loop: parallel tool batches serialized, the activity feed
-        # froze and cancellation stopped responding. The join now runs in a
-        # worker thread; the event loop keeps servicing everything else.
-        # v3.1 FIX (orphan on cancel): a cancelled awaiting task returned
-        # immediately while the worker process kept running forever (a
-        # server lives for weeks). Terminate the worker on cancellation.
         try:
-            if timeout is None:
-                await asyncio.to_thread(proc.join)
-            else:
-                await asyncio.to_thread(proc.join, timeout)
-        except asyncio.CancelledError:
-            try:
-                proc.terminate()
-                proc.join(timeout=5)
-                if proc.is_alive():
-                    proc.kill()
-            except Exception:
-                pass
-            raise
-
-        if proc.is_alive():
-            proc.terminate()
-            proc.join(timeout=5)
-            if proc.is_alive():
-                proc.kill()
+            status, stdout, stderr = await run_process(
+                sys.executable, '-X', 'utf8', '-u', '-c', _WORKER,
+                data=code.encode(), timeout=timeout)
+        except TimeoutError:
             return ToolResult(
                 error=(
                     f"Deadline reached after {timeout}s. "
@@ -161,19 +113,11 @@ class PythonExecute(BaseTool):
                 )
             )
 
-        try:
-            result = result_queue.get_nowait()
-        except queue.Empty:
-            return ToolResult(
-                error="Subprocess exited with no result — likely a memory error or OS-level crash."
-            )
-
-        output = (result.get("output") or "").strip()
-        error  = result.get("error")
-
-        if error:
-            return ToolResult(
-                output=output or None,
-                error=f"Python error:\n{error}\n\nAnalyse the traceback and fix the code.",
-            )
+        output = stdout.removesuffix('\n')
+        if status:
+            return ToolResult(output=output or None,
+                              error=f'Python exited with code {status}.\n{stderr}'.rstrip())
+        if stderr:
+            output = stdout + stderr if not stdout or stdout.endswith('\n') else stdout + '\n' + stderr
+            output = output.removesuffix('\n')
         return ToolResult(output=output or "(code completed successfully, no output)")
