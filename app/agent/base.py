@@ -474,8 +474,7 @@ class BaseAgent(ABC):
                 # The prior dialogue is persisted in the session DB (which
                 # already survives everything), so we re-inject it BEFORE
                 # the new user message. Long conversations are capped to the
-                # most recent turns; each is truncated to keep the context
-                # compact.
+                # most recent turns and the configured context budget.
                 await self._inject_conversation_history(new_prompt=safe_prompt)
             else:
                 self._session_id = await self.db.create_session(
@@ -1018,7 +1017,8 @@ class BaseAgent(ABC):
                         new_user = self.memory.messages.pop(i)
                         break
 
-            # 2) replay prior turns (oldest → newest), compact per turn
+            # 2) Replay intact turns. Memory.add applies the context budget,
+            # dropping older messages when the conversation no longer fits.
             replayed = 0
             for m in msgs:
                 text = (m["content"] or "").strip()
@@ -1027,9 +1027,7 @@ class BaseAgent(ABC):
                 # The new prompt is persisted only after replay. Identical
                 # earlier questions still belong to their original turns.
                 role = (Role.USER if m["role"] == "user" else Role.ASSISTANT)
-                # v3.1: 800 chars truncated recalled answers — final answers
-                # persist up to 4000 chars; replay must not cut them shorter.
-                self.memory.add(Message(role=role, content=text[:4000]))
+                self.memory.add(Message(role=role, content=text))
                 replayed += 1
 
             # 3) re-add the new user message as the final turn

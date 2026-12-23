@@ -110,6 +110,16 @@ def test_cli_three_turns(tmp_path, provider, backend):
             'Hi there', 'Hi again', 'Hi again', 'Hi']
 
 
+def test_long_dialogue_replayed_in_full(tmp_path, provider):
+    url, requests = provider
+    (tmp_path / 'config.toml').write_text(f'[llm]\nprovider="universal"\nbase_url="{url}"')
+    prompt = 'Hi ' + 'a' * 5100 + ' last line'
+    assert cli(tmp_path, prompt).returncode == 0
+    assert cli(tmp_path, '--continue', 'Hi again').returncode == 0
+    dialogue = [m['content'] for m in requests[-1]['messages'] if m['role'] in ('user', 'assistant')]
+    assert dialogue == [prompt, 'Answer: ' + prompt, 'Hi again']
+
+
 async def test_gateway_concurrent_messages(tmp_workspace, monkeypatch):
     from app.messaging.gateway import MessagingGateway
     from app.agent.shscode import SHSCode
