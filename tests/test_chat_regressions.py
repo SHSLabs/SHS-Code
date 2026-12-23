@@ -245,3 +245,20 @@ async def test_model_settings(tmp_path, monkeypatch):
     with pytest.raises(HTTPException):
         await switch_model(ModelSwitchRequest(model='beta'))
     assert cfg.llm.model == 'alpha'
+
+
+async def test_terminate_reply_belongs_to_current_turn(tmp_workspace, monkeypatch):
+    from app.agent.shscode import SHSCode
+    from app.schema import AgentState, Message, Function, ToolCall
+    agent = SHSCode()
+    replies = iter([Message.assistant('first answer'), Message.assistant(tool_calls=[
+        ToolCall(id='stop', type='function', function=Function(name='terminate',
+            arguments='{"reason":"Second answer: 42"}'))])])
+    async def answer(*args, **kwargs):
+        return next(replies)
+    monkeypatch.setattr(agent.llm, 'ask_tool', answer)
+    assert await agent.run('Hi') == 'first answer'
+    agent.state = AgentState.IDLE
+    assert await agent.run('What is six times seven?') == 'Second answer: 42'
+    assert (await agent.db.get_messages(agent._session_id))[-1]['content'] == 'Second answer: 42'
+    agent.db.close()

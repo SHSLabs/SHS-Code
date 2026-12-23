@@ -763,6 +763,8 @@ class BaseAgent(ABC):
         # No explicit final answer and no budget exhaustion (e.g. immediate
         # terminate): surface the last meaningful assistant text if any.
         for m in reversed(self.memory.messages):
+            if m.role == Role.USER:
+                break
             if m.role.value == "assistant" and (m.content or "").strip():
                 return m.content.strip()
         return "(Agent completed with no text output.)"

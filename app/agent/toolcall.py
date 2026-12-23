@@ -614,6 +614,7 @@ tool or different arguments — DO NOT repeat the same failing call.
                                        "still has unfinished steps. Continue "
                                        "executing them, or mark them skipped.")
                     else:
+                        self._final_answer = (last_msg.content or '').strip() or str(args.get('reason') or '')
                         self._finish_reason = "terminate"
                         self.state = AgentState.FINISHED
             return "\n".join(outputs) if outputs else None
@@ -638,6 +639,7 @@ tool or different arguments — DO NOT repeat the same failing call.
                                    "still has unfinished steps. Continue "
                                    "executing them, or mark them skipped.")
                 else:
+                    self._final_answer = (last_msg.content or '').strip() or str(args.get('reason') or '')
                     self._finish_reason = "terminate"
                     self.state = AgentState.FINISHED
 
