@@ -17,7 +17,7 @@ import time
 from typing import Any, Optional
 
 from app.config import Config
-from app.exceptions import RateLimitError, TokenLimitExceeded, LLMAuthError, SHSCodeError
+from app.exceptions import RateLimitError, TokenLimitExceeded, LLMAuthError, NonRetryableError, SHSCodeError
 from app.logger import logger
 from app.schema import Message, Role, ToolCall, Function
 from app.llm.token_tracker import TokenBudget, TokenUsage
@@ -198,6 +198,13 @@ class MockLLM:
         }
 
 
+def _check_provider_error(data: dict) -> None:
+    error = data.get('error')
+    if error:
+        detail = error.get('message', 'unknown error') if isinstance(error, dict) else error
+        raise NonRetryableError(f'Provider error: {str(detail)[:400]}')
+
+
 class UniversalClient:
     def __init__(self, base_url: str, api_key: str, model: str, **kwargs: Any) -> None:
         self.base_url = base_url.rstrip("/")
@@ -307,6 +314,7 @@ class UniversalClient:
         tool_acc: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] = {}
         finish_reason: Optional[str] = None
+        done = False
 
         async with session.post(url, json=payload, headers=headers) as resp:
             if resp.status == 429:
@@ -340,23 +348,27 @@ class UniversalClient:
                 # Some compatible servers ignore stream=true and return a
                 # complete response. Consume it without billing a second call.
                 data = await resp.json()
+                _check_provider_error(data)
                 if not data.get('choices'):
-                    raise RuntimeError('Provider returned JSON without a completion')
+                    raise NonRetryableError('Provider returned JSON without a completion')
                 return data
             async for raw_line in resp.content:
-                try:
-                    line = raw_line.decode("utf-8", errors="ignore").strip()
-                except Exception:
-                    continue
-                if not line or not line.startswith("data:"):
+                line = raw_line.strip()
+                if not line.startswith(b'data:'):
                     continue
                 data_str = line[5:].strip()
-                if data_str == "[DONE]":
+                if not data_str:
+                    continue
+                if data_str == b'[DONE]':
+                    done = True
                     break
                 try:
                     chunk = _json.loads(data_str)
-                except _json.JSONDecodeError:
-                    continue
+                except (UnicodeDecodeError, _json.JSONDecodeError) as exc:
+                    raise NonRetryableError('Malformed provider stream; response incomplete.') from exc
+                if not isinstance(chunk, dict):
+                    raise NonRetryableError('Malformed provider stream; response incomplete.')
+                _check_provider_error(chunk)
                 if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
                     usage = chunk["usage"]
                 for choice in chunk.get("choices") or []:
@@ -383,8 +395,10 @@ class UniversalClient:
                         if fn.get("arguments"):
                             acc["function"]["arguments"] += fn["arguments"]
 
+        if not done and not finish_reason:
+            raise NonRetryableError('Incomplete response: provider stream ended early. Please retry.')
         if not content_parts and not tool_acc:
-            raise RuntimeError('Provider returned an empty stream; check model and endpoint.')
+            raise NonRetryableError('Provider returned an empty stream; check model and endpoint.')
         message: dict[str, Any] = {
             "role": "assistant",
             "content": "".join(content_parts) if content_parts else None,
@@ -1275,6 +1289,13 @@ class LLM:
                 # FIX: Long-wait progress heartbeat — start background monitor
                 t_start = time.monotonic()
                 result: dict[str, Any] = await self._backend.chat(messages, tools=tools, **chat_kwargs)
+                _check_provider_error(result)
+                choices = result.get('choices')
+                if not choices:
+                    raise NonRetryableError('Provider returned no completion. Check model and endpoint.')
+                reason = choices[0].get('finish_reason')
+                if reason in ('length', 'content_filter', 'error'):
+                    raise NonRetryableError(f'Incomplete response: provider stopped generation ({reason}).')
                 elapsed = time.monotonic() - t_start
 
                 if elapsed > 60:
@@ -1399,6 +1420,8 @@ class LLM:
                     "connection", "network", "reset", "broken pipe",
                     "temporary", "502", "503", "504", "server error",
                 ))
+                if isinstance(e, NonRetryableError):
+                    raise
                 if not is_transient and generic_attempts >= 1:
                     # Non-transient error (bad request, auth, etc.) — fail fast
                     # v3.0.3: attach an actionable hint for the common setup

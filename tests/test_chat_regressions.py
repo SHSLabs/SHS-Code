@@ -42,6 +42,15 @@ def provider(tmp_path):
                 return
             self.send_response(200)
             reply = 'Answer: ' + user
+            if any(token in user for token in ('CUTSTREAM', 'STREAMERROR', 'BADFRAME')):
+                self.send_header('content-type', 'text/event-stream')
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"partial text"}}]}\n\n')
+                if 'STREAMERROR' in user:
+                    self.wfile.write(b'data: {"error":{"message":"generation failed"}}\n\ndata: [DONE]\n\n')
+                if 'BADFRAME' in user:
+                    self.wfile.write(b'data: {broken\n\ndata: [DONE]\n\n')
+                return
             if data.get('stream') and 'JSONONLY' not in user:
                 self.send_header('content-type', 'text/event-stream')
                 self.end_headers()
@@ -55,7 +64,7 @@ def provider(tmp_path):
                 msg = {'role': 'assistant', 'content': reply}
                 self.wfile.write(json.dumps({'id': 'local', 'model': 'test', 'created': 1,
                     'object': 'chat.completion', 'choices': [{'index': 0, 'message': msg,
-                    'finish_reason': 'stop'}]}).encode())
+                    'finish_reason': 'length' if 'CAPPED' in user else 'stop'}]}).encode())
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -180,6 +189,18 @@ def test_conversation_verbs_are_whole_words():
     assert classify_request('What sports do you like?') == 'chat'
     assert classify_request('Are you ready?') == 'chat'
     assert classify_request('Can you read README.md?') == 'task'
+
+
+@pytest.mark.parametrize('marker,reason', [
+    ('CUTSTREAM', 'incomplete'), ('STREAMERROR', 'generation failed'),
+    ('BADFRAME', 'malformed'), ('JSONONLY CAPPED', 'incomplete'),
+])
+def test_interrupted_stream(tmp_path, provider, marker, reason):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmax_retries=1')
+    result = cli(tmp_path, 'Hi ' + marker)
+    assert result.returncode == 1 and reason in result.stderr.lower()
+    assert 'partial text' not in result.stdout and len(provider[1]) == 1
 
 
 @pytest.mark.parametrize('stream', [True, False])
