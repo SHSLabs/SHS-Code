@@ -58,3 +58,20 @@ def test_subset_and_error_precedence():
         assert orch._derive_verdict({'qa': 'APPROVED? Verdict: REWORK REQUIRED'}, False) == 'rework'
     finally:
         orch.db.close()
+
+
+async def test_complete_stage_output(tmp_workspace, monkeypatch):
+    output = 'x' * 3000 + ' tail'
+    class Stage:
+        async def run(self, text):
+            return output
+    orch = MultiAgentOrchestrator(pipeline=['engineer'])
+    monkeypatch.setattr(orch, '_build_role', lambda name: Stage())
+    try:
+        report = await orch.run('Hi')
+        assert output in report
+        row = await orch.db.latest_session()
+        messages = await orch.db.get_session_messages(row['id'])
+        assert messages[-1]['content'] == output
+    finally:
+        orch.db.close()

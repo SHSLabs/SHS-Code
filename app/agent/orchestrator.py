@@ -262,7 +262,7 @@ class MultiAgentOrchestrator:
                         f"[Orchestrator:{pipeline_id}] "
                         f"{role_name} ✓ ({len(output)} chars, {elapsed:.1f}s)"
                     )
-                    await self.db.log_message(session_id, role_name, output[:2048])
+                    await self.db.log_message(session_id, role_name, output)
 
                     pipeline_result.stages.append(PipelineStageResult(
                         role_name=role_name,

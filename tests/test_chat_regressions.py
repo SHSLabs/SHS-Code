@@ -79,7 +79,8 @@ def provider(tmp_path):
 
 
 def cli(tmp_path, *args, stdin='', module='app'):
-    return subprocess.run([sys.executable, '-m', module, *args], cwd=tmp_path,
+    command = ['-m', module] if module else []
+    return subprocess.run([sys.executable, *command, *args], cwd=tmp_path,
         env={'HOME': str(tmp_path), 'PATH': os.environ['PATH'],
              'PYTHONPATH': str(Path(__file__).resolve().parents[1]), 'NO_COLOR': '1'},
         input=stdin, text=True, capture_output=True, timeout=25)
@@ -201,6 +202,16 @@ def test_interrupted_stream(tmp_path, provider, marker, reason):
     result = cli(tmp_path, 'Hi ' + marker)
     assert result.returncode == 1 and reason in result.stderr.lower()
     assert 'partial text' not in result.stdout and len(provider[1]) == 1
+
+
+def test_multi_direct_answer(tmp_path, provider):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmax_retries=1')
+    prompt = 'Hi ' + 'a' * 250 + ' tail'
+    result = cli(tmp_path, '-c', 'from app.multi_agent import run_cli; run_cli()', prompt, module=None)
+    assert result.returncode == 0
+    assert ('Answer: ' + prompt) in result.stdout
+    assert 'APPROVED' not in result.stdout and 'COMPLETED' in result.stdout
 
 
 @pytest.mark.parametrize('stream', [True, False])

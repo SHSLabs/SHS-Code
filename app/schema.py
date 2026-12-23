@@ -677,6 +677,11 @@ class PipelineResult(BaseModel):
     verdict:          str                      = "unknown"  # "approved"|"rework"|"timeout"|"error"
 
     def to_summary(self) -> str:
+        # The single-agent path uses 'approved' as its legacy success code.
+        # Only a pipeline with a QA stage can report an actual review.
+        verdict = self.verdict.upper()
+        if self.verdict == 'approved' and not any(s.role_name == 'qa' for s in self.stages):
+            verdict = 'COMPLETED (direct answer, no QA review)'
         lines = [
             "═══════════════════════════════════════════════════",
             "  SHS Code Multi-Agent Pipeline — Final Report",
@@ -684,16 +689,15 @@ class PipelineResult(BaseModel):
             f"  Pipeline ID : {self.pipeline_id}",
             f"  Goal        : {self.goal[:80]}",
             f"  Duration    : {self.total_duration_s:.1f}s",
-            f"  Verdict     : {self.verdict.upper()}",
+            f"  Verdict     : {verdict}",
             "",
         ]
         for stage in self.stages:
             icon = "✓" if stage.status == "completed" else "✗"
             label = 'QA' if stage.role_name == 'qa' else stage.role_name.replace('_', ' ').title()
-            output_preview = stage.output[:100] + "..." if len(stage.output) > 100 else stage.output[:100]
             lines.append(
                 f"  {icon} {label:<20s} "
-                f"[{stage.duration_s:.1f}s] — {output_preview}"
+                f"[{stage.duration_s:.1f}s] — {stage.output}"
             )
         if self.timed_out:
             lines.append("\n  ⏱ Pipeline timed out before all stages completed.")
