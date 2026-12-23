@@ -9,8 +9,8 @@ Installed `pip install '.[test]'` into a new venv, ran console scripts outside t
 |ID|Priority/status|Evidence / symptom|Verification|
 |---|---|---|---|
 |B1|WORKS|Installed wheel, `shscode 'Hello! How are you?'` and `--continue` via local Universal provider; second request includes the first question and response. `Hi TOOLPLEASE` actually runs Python, returns 42.|Baseline|
-|C1|P0 BROKEN|`app/cli.py:224-235,2290` interactive Hello World shows header without a reply. Rich 15 `out` rejects `markup` and `soft_wrap`, state still marks text rendered.|Open|
-|C2|P1 BROKEN|`cli.py:180,2235` sending `Hi [/x]` crashes REPL with `MarkupError`; bracketed command help disappears.|Open|
+|C1|P0 BROKEN|`app/cli.py:224-235,2290` interactive Hello World shows header without a reply. Rich 15 `out` rejects `markup` and `soft_wrap`, state still marks text rendered.|WORKS: `test_rich_stream_prints_literal_reply` red → green|
+|C2|P1 BROKEN|`cli.py:180,2235` sending `Hi [/x]` crashes REPL with `MarkupError`; bracketed command help disappears.|WORKS: `test_rich_prompt_is_literal` red → green|
 |C3|P1 BROKEN|`cli.py:2094,2201,2236,2541` drops piped second prompt, rejected message replaces retry target, `/status` says session `-`; interactive `--session/--continue` ignored. `:1950` switch just writes a log.|Open|
 |C4|P1 UX|`cli.py:2423-2537` bad TOML placement prints traceback. HTTP 401 prints an assistant error and exits 0. Detached launch allocates an ID never created in DB, always marks finished.|Open|
 |C5|P1 UX|No config: `shscode 'Hello! How are you?'` returns `Task complete.` from MockLLM demo with no indication or setup advice (`llm.py:126`, `cli.py:2510`).|Open|
@@ -33,4 +33,6 @@ Installed `pip install '.[test]'` into a new venv, ran console scripts outside t
 |R2|P1 BROKEN|POST `/multi-agent` roles `["qa"]` short prompt returns Engineer. `orchestrator.py:165,225-236,432`: small ignores session, subsets count absent dependencies, skipped stage never signals downstream (hang).|Open|
 |T1|P2 BROKEN|`tests/test_v31_perfection.py:603` checks every `node.*.js` on host, failed with two unrelated PIDs during browser setup. Tool cancellation lacks process reap (`tool/node_execute.py:34`).|Open|
 
-Next: reproduce remaining browser/socket, config, stdio, memory and orchestration edge cases; add regressions and fix by group. Rerun full suite and fresh wheel flows before reporting. Third-party live providers/channels, optional hardware and other operating systems remain unverified.
+Chromium baseline with CDN blocked: `marked is not defined`, draft lost, Enter did nothing, Clear kept old socket. WS probe: cancel false during delayed request; 5,124 characters cut to 4,000. Detached CLI printed `detached-84cb02`, then used `9e238d63-5bf`. After a runtime restart `/tmp` was cleared; use `~/.cache/shs-audit/bin/python` and isolated `~/.cache/shs-probes` for checks.
+
+Next: repeated turns, provider and server flows, browser, MCP and orchestration. Rerun full suite and fresh wheel flows before reporting. Third-party live providers/channels, optional hardware and other operating systems remain unverified.

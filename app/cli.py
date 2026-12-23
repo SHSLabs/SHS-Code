@@ -177,7 +177,8 @@ def _print_message(role: str, content: str, skin: dict) -> None:
             console.print(f"{label}")
             console.print(Markdown(content))
         else:
-            console.print(f"{label}: {content[:4000]}")
+            from rich.text import Text
+            console.print(Text(f"{emoji} {role.upper()}: ", style=color).append(content))
     except ImportError:
         print(f"{emoji} {role.upper()}: {content[:500]}")
 
@@ -221,17 +222,12 @@ def _make_activity_printer(skin: dict, enabled: bool = True):
                 frag = data.get("text") or ""
                 if not frag:
                     return
-                state["stream_text"] += frag
                 if console is not None:
                     if not state["stream_open"]:
                         console.print()
                         state["stream_open"] = True
                         state["stream_len"] = 0
-                    # rich console.print interprets markup — print the
-                    # fragment raw via print(..., markup=False) semantics
-                    # by escaping is avoided: use out() with soft_wrap.
-                    console.out(frag, end="", soft_wrap=True, markup=False,
-                                highlight=False)
+                    console.out(frag, end="", highlight=False)
                     state["stream_len"] += len(frag)
                 else:
                     if not state["stream_open"]:
@@ -239,6 +235,8 @@ def _make_activity_printer(skin: dict, enabled: bool = True):
                         state["stream_open"] = True
                     print(frag, end="", flush=True)
                     state["stream_len"] += len(frag)
+                # Only suppress a final answer that actually reached stdout.
+                state["stream_text"] += frag
                 return
             if state["stream_open"]:
                 # close the streamed line before any other activity output
