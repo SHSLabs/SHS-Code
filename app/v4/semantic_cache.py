@@ -37,6 +37,7 @@ class SemanticCache:
         self.max_entries = max(64, int(max_entries))
         self._store: dict[tuple[str, str], _Entry] = {}
         self._by_ctx: dict[str, set[str]] = {}
+        self._last_miss: tuple[str, str, float] | None = None
         import threading as _th
         self._lock = _th.RLock()
         self.metrics = CacheMetrics()
@@ -68,11 +69,13 @@ class SemanticCache:
                 return False, None
             # 2) fuzzy: only same-ctx candidates, length-pruned difflib
             cands = self._by_ctx.get(ctx)
-            if not cands:
+            # Repeating a miss cannot produce a match until a put or a
+            # threshold change. Retain just one key, even under heavy churn.
+            if not cands or self._last_miss == (ctx, query, self.threshold):
                 self.metrics.record_miss()
                 return False, None
             best, best_sim, lq = None, 0.0, len(query)
-            qcounter = Counter(query)
+            counts = Counter(query).most_common()
             expired: list[str] = []
             for q in list(cands):
                 ent = self._store.get((ctx, q))
@@ -84,16 +87,20 @@ class SemanticCache:
                     continue
                 if not self._length_may_match(lq, ent.qlen or len(q), self.threshold):
                     continue
-                # char-histogram upper bound (== difflib quick_ratio, but
-                # reuses the precomputed per-entry Counter: ~10x cheaper
-                # than building a SequenceMatcher per candidate).
-                cc = ent.counter or Counter(q)
-                overlap = sum((qcounter & cc).values())
-                if (2 * overlap / (lq + (ent.qlen or len(q)))) < self.threshold:
-                    continue
-                s = self._sim(query, q)
-                if s > best_sim:
-                    best, best_sim = q, s
+                # Same upper bound as difflib.quick_ratio. Subtract missing
+                # characters until even a perfect remainder would miss.
+                # This avoids building a new Counter for every candidate.
+                possible = lq
+                for char, count in counts:
+                    available = ent.counter.get(char, 0)
+                    if available < count:
+                        possible -= count - available
+                        if 2 * possible / (lq + ent.qlen) < self.threshold:
+                            break
+                else:
+                    s = self._sim(query, q)
+                    if s > best_sim:
+                        best, best_sim = q, s
             for q in expired:
                 self._store.pop((ctx, q), None)
                 cands.discard(q)
@@ -101,10 +108,12 @@ class SemanticCache:
             if best is not None and best_sim >= self.threshold:
                 self.metrics.record_hit((time.monotonic() - t0) * 1000)
                 return True, self._store[(ctx, best)].value
+            self._last_miss = (ctx, query, self.threshold)
             self.metrics.record_miss()
             return False, None
     def put(self, query: str, ctx: str, value: Any):
         with self._lock:
+            self._last_miss = None
             key = (ctx, query)
             if key not in self._store and len(self._store) >= self.max_entries:
                 # LRU-ish eviction: oldest created first (bounded growth,
@@ -120,6 +129,7 @@ class SemanticCache:
             self._by_ctx.setdefault(ctx, set()).add(query)
     def invalidate_ctx(self, ctx: str) -> int:
         with self._lock:
+            self._last_miss = None
             qs = self._by_ctx.pop(ctx, set())
             n = 0
             for q in list(qs):
@@ -129,6 +139,7 @@ class SemanticCache:
             return n
     def invalidate_all(self) -> int:
         with self._lock:
+            self._last_miss = None
             n = len(self._store); self._store.clear(); self._by_ctx.clear()
             self.metrics.record_invalidation(n); return n
     def stats(self): return {"size": len(self._store), "threshold": self.threshold, "max_entries": self.max_entries, **self.metrics.to_dict()}

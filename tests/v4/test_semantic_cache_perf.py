@@ -79,6 +79,21 @@ def test_semcache_bounded_and_concurrent():
     assert not errs
 
 
+def test_repeated_miss_respects_updates_and_threshold():
+    from app.v4.semantic_cache import SemanticCache
+    cache = SemanticCache(threshold=.99)
+    cache.put('unrelated', 'ctx', 1)
+    assert not cache.get('example', 'ctx')[0]
+    assert not cache.get('example', 'ctx')[0]
+    cache.put('examples', 'ctx', 2)
+    assert not cache.get('example', 'ctx')[0]
+    cache.threshold = .9
+    assert cache.get('example', 'ctx') == (True, 2)
+    assert not cache.get('additional', 'ctx')[0]
+    cache.put('additionals', 'ctx', 3)
+    assert cache.get('additional', 'ctx') == (True, 3)
+
+
 def test_semcache_perf_exact_fast_and_miss_bounded():
     from app.v4.semantic_cache import SemanticCache, fingerprint
     sc = SemanticCache(threshold=0.82)
