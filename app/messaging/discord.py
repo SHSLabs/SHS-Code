@@ -88,7 +88,7 @@ class DiscordAdapter(BaseMessagingAdapter):
         import aiohttp
         self._running = True
         logger.info("[Discord] Starting gateway event loop")
-        timeout = aiohttp.ClientTimeout(total=None, heartbeat=None)
+        timeout = aiohttp.ClientTimeout(total=None)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             self._session = session
             backoff = 1.0
@@ -246,6 +246,7 @@ class DiscordAdapter(BaseMessagingAdapter):
                             logger.warning(f"[Discord] Send error "
                                            f"{resp.status}: {body[:200]}")
                             results.append(False)
+                            break
                         else:
                             results.append(True)
         except Exception as e:

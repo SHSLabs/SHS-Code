@@ -309,3 +309,104 @@ async def test_email_long_reply(monkeypatch):
     text = 'x' * 10000 + ' বাংলা'
     assert (await email.send('recipient@example.org', text))['sent']
     assert len(sent) == 1 and sent[0].get_payload(decode=True).decode() == text
+
+
+async def test_discord_live_loopback(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from app.messaging import discord
+
+    monkeypatch.setenv('DISCORD_BOT_TOKEN', 'local')
+    adapter = discord.DiscordAdapter()
+    received, ops = [], []
+
+    async def gateway(request):
+        return web.json_response({'url': str(server.make_url('/ws').with_scheme('ws'))})
+
+    async def socket(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({'op': 10, 'd': {'heartbeat_interval': 5000}})
+        ops.append((await ws.receive_json())['op'])
+        await ws.send_json({'op': 0, 't': 'MESSAGE_CREATE', 's': 1, 'd': {
+            'content': 'hello', 'author': {'id': 'one'}, 'channel_id': 'room'}})
+        async for _ in ws:
+            pass
+        return ws
+
+    async def handle(msg):
+        received.append((msg.user_id, msg.channel_id, msg.text))
+        await adapter.disconnect()
+
+    app = web.Application()
+    app.router.add_get('/gateway/bot', gateway)
+    app.router.add_get('/ws', socket)
+    async with TestServer(app) as server:
+        monkeypatch.setattr(discord, '_API', str(server.make_url('')).rstrip('/'))
+        await asyncio.wait_for(adapter.start(handle), timeout=4)
+    assert ops == [2]
+    assert received == [('one', 'room', 'hello')]
+
+
+async def test_irc_register_and_receive(monkeypatch):
+    from app.messaging.irc import IRCAdapter
+
+    sent, received = [], []
+
+    async def ircd(reader, writer):
+        try:
+            await reader.readline()
+            await reader.readline()
+            writer.write(b'PING :test\r\n:server 001 bot :welcome\r\n')
+            for _ in range(2):
+                sent.append(await asyncio.wait_for(reader.readline(), 1))
+            writer.write(b':alice!a@server PRIVMSG #room :hello\r\n'
+                         b':bob!b@server PRIVMSG bot :private\r\n')
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            writer.close()
+
+    async def handle(msg):
+        received.append((msg.user_id, msg.channel_id, msg.text))
+
+    async with await asyncio.start_server(ircd, '127.0.0.1', 0) as server:
+        monkeypatch.setenv('IRC_SERVER', '127.0.0.1')
+        monkeypatch.setenv('IRC_PORT', str(server.sockets[0].getsockname()[1]))
+        monkeypatch.setenv('IRC_NICK', 'bot')
+        monkeypatch.setenv('IRC_CHANNELS', '#room')
+        adapter = IRCAdapter()
+        await adapter.connect()
+        try:
+            await asyncio.wait_for(adapter.start(handle), 3)
+        finally:
+            await adapter.disconnect()
+    assert sent == [b'PONG :test\r\n', b'JOIN #room\r\n']
+    assert received == [('alice', '#room', 'hello'), ('bob', 'bob', 'private')]
+
+
+@pytest.mark.parametrize('platform', ['slack', 'discord'])
+async def test_partial_delivery_failure(platform, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from app.messaging import slack, discord
+
+    sent = []
+
+    async def post(request):
+        sent.append(await request.json())
+        if len(sent) == 2:
+            return web.json_response({'ok': False}, status=200 if platform == 'slack' else 503)
+        return web.json_response({'ok': True})
+
+    app = web.Application()
+    app.router.add_post('/{path:.*}', post)
+    async with TestServer(app) as server:
+        base = str(server.make_url('')).rstrip('/')
+        monkeypatch.setattr(discord, '_API', base)
+        monkeypatch.setattr(slack.SlackAdapter, '_WS_BASE', base)
+        adapter = slack.SlackAdapter() if platform == 'slack' else discord.DiscordAdapter()
+        adapter.token = 'local'
+        result = await adapter.send('chat', 'x' * 9000)
+    assert not result['sent']
+    assert len(sent) == 2

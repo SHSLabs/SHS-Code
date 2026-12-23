@@ -175,7 +175,6 @@ class SlackAdapter(BaseMessagingAdapter):
             url = f"{self._WS_BASE}/chat.postMessage"
             headers = {"Authorization": f"Bearer {self.token}",
                        "Content-Type": "application/json"}
-            ok = False
             async with aiohttp.ClientSession() as s:
                 # chunk to Slack's ~4000 char limit per message
                 chunks = [text[i:i + 3500] for i in range(0, len(text), 3500)] or [""]
@@ -184,12 +183,11 @@ class SlackAdapter(BaseMessagingAdapter):
                                                  "text": chunk},
                                       headers=headers) as resp:
                         data = await resp.json()
-                        if not data.get("ok"):
+                        if resp.status != 200 or not data.get("ok"):
                             logger.warning(f"[Slack] Send error: "
                                            f"{data.get('error', '?')}")
-                        else:
-                            ok = True
-            return {"sent": ok}
+                            return {"sent": False}
+            return {"sent": True}
         except Exception as e:
             logger.warning(f"[Slack] Send failed: {e}")
             return {"sent": False}

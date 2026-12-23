@@ -57,25 +57,6 @@ class IRCAdapter(BaseMessagingAdapter):
         if self._writer:
             self._writer.write(f"{line}\r\n".encode("utf-8"))
 
-    async def _register_and_join(self) -> None:
-        """Wait for RPL_ENDOFMOTD / ERR_NOMOTD then join channels."""
-        assert self._reader is not None
-        while True:
-            try:
-                line = await asyncio.wait_for(self._reader.readline(), timeout=30)
-            except asyncio.TimeoutError:
-                logger.warning("[IRC] Timeout waiting for registration")
-                break
-            if not line:
-                break
-            decoded = line.decode("utf-8", errors="replace").strip()
-            logger.debug(f"[IRC] <<< {decoded}")
-            if re.search(r"^(:\S+ )?(001|422)", decoded):
-                logger.info("[IRC] Registered with server")
-                for channel in self._channels:
-                    self._write(f"JOIN {channel}")
-                break
-
     async def start(self, on_message) -> None:
         if not self.is_configured() or not self._writer:
             logger.info("[IRC] Stub mode — not configured or not connected")
@@ -83,22 +64,14 @@ class IRCAdapter(BaseMessagingAdapter):
         logger.info("[IRC] Starting message loop")
         self._running = True
 
-        asyncio.create_task(self._register_and_join())
-
-        # Spawn a keep-alive PING task
-        async def _ping_loop():
-            while self._running:
-                await asyncio.sleep(60)
-                if self._writer and not self._writer.is_closing():
-                    self._write("PING :shscode")
-
-        asyncio.create_task(_ping_loop())
-
+        # Registration, keepalive and chat share one StreamReader.
+        joined = False
         assert self._reader is not None
         while self._running:
             try:
-                line = await asyncio.wait_for(self._reader.readline(), timeout=120)
+                line = await asyncio.wait_for(self._reader.readline(), timeout=60)
             except asyncio.TimeoutError:
+                self._write("PING :shscode")
                 continue
             if not line:
                 logger.warning("[IRC] Connection closed by server")
@@ -113,16 +86,25 @@ class IRCAdapter(BaseMessagingAdapter):
                 self._write(decoded.replace("PING", "PONG", 1))
                 continue
 
+            if not joined and re.match(r"^(:\S+ )?(001|376|422) ", decoded):
+                for channel in self._channels:
+                    self._write(f"JOIN {channel}")
+                joined = True
+                continue
+
             # Parse PRIVMSG
             match = re.match(
                 r":(?P<nick>[^!]+)![^@]+@[^ ]+ PRIVMSG (?P<channel>\S+) :(?P<text>.*)",
                 decoded,
             )
             if match:
+                target = match.group("channel")
+                if target.casefold() == self._nick.casefold():
+                    target = match.group("nick")
                 msg = IncomingMessage(
                     platform="irc",
                     user_id=match.group("nick"),
-                    channel_id=match.group("channel"),
+                    channel_id=target,
                     text=match.group("text"),
                 )
                 await on_message(msg)
