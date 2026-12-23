@@ -21,7 +21,9 @@ Paths are relative to this checkout. Build outputs and the runtime live in ignor
 
 `apksigner` verified v2 signing and one matching Android Debug signer on both APKs. Certificate SHA-256: `52ac5a899b87c6a8c711ffb60bf1c1e287395c3ddb0007b6ea0f1d91634aaffd`. Both passed `zipalign -c 4`. `aapt2` confirmed the launcher, foreground service, AndroidJUnitRunner target, API 30 minimum, target 28, `arm64-v8a`, native extraction, debug mode and disabled backups. DEX data compresses to 11,315,892 bytes. The APK excludes `linux.shs` and contains both AArch64 launcher files. The verifier compared all 423 tracked files selected for the core byte for byte with the checkout, checked the Android bridge, integration fields and wrappers, and counted 29 built-in skills.
 
-The final rebuild from `cc458c6` used no URL override. Re-running `packCore` and `packageDebug` removed 1,188,099 bytes of gaps between ZIP entries. All 122 entries have identical contents to the previous build with the GitHub default. Compared with the original build that required manual runtime selection, only `linux.shs.url` in `assets/runtime.json` changed. The core, Linux archive and instrumentation APK retained their SHA-256 values. See `phase2-hosted-rebuild-manifest.log` and `phase2-hosted-rebuild-verified.log` in the local verification cache.
+The rebuild from `cc458c6` used no URL override. Re-running `packCore` and `packageDebug` removed 1,188,099 bytes of gaps between ZIP entries. All 122 entries have identical contents to the previous build with the GitHub default. Compared with the original build that required manual runtime selection, only `linux.shs.url` in `assets/runtime.json` changed. The core, Linux archive and instrumentation APK retained their SHA-256 values. See `phase2-hosted-rebuild-manifest.log` in the local verification cache.
+
+Repeating the build from `5d9c971` without overrides produced a byte-for-byte identical signed APK. `verify_apk.py --expected-runtime-url` accepted the published URL, rejected the earlier APK with an empty default, and rejected an incorrect mirror URL. The 13 JVM tests, eight mobile Python tests and fresh ARM64 diagnostic passed again. See `phase2-hosted-repeat-build.log`, `phase2-hosted-repeat-verified.log` and `phase2-hosted-repeat-cold.log`.
 
 A separate ELF scan checked the file offset and virtual address of each ARM64 load segment modulo 16 KiB. All eight segments across the three APK libraries and 4,222 segments across 1,822 guest binaries matched. This only checks the mapping offsets; execution on a 16 KiB Android kernel still requires a device test.
 
@@ -88,19 +90,21 @@ The module lives in `android/` alongside the Python code. Kotlin/Compose and a n
 
 Build on Linux from a Git checkout. Use Python 3.11+, Git, `curl`, `tar`, `dpkg-deb`, `unzip`, `uv`, JDK 21, Android SDK platform 37, Build Tools 37.0.0 and platform-tools. Set `JAVA_HOME` and `ANDROID_HOME` and add their `bin` and `platform-tools` directories to `PATH`. Download dependencies on the first build. Gradle 9.8.0 is pinned in the wrapper; the verified run used the same locally cached distribution, AGP 9.3.3 and Kotlin Compose plugin 2.4.10. No Docker daemon or root is needed to prepare the guest.
 
+If the ARM64 launchers are missing, run `python3 android/runtime/pack.py linux` from the repository root to generate them and a local guest. For the GitHub default, place the [published runtime](https://github.com/SHSLabs/SHS-Code/releases/download/v4.4.0-android/linux.shs) in `android/generated/payload/` before running Gradle. The commands below check the release digest before packing and the exact URL inside the signed APK afterward. For a custom build, use its digest and complete mirror URL, or omit `--expected-runtime-url` for a local-file build.
+
 ```sh
-# From the repository root. Skip the first line if the matching guest and launchers exist.
-python3 android/runtime/pack.py linux
+echo 'a8e347b4dbeb27212288c9ea16dcb33b2f2ca807609ca96148fcd88a9db7a5e0  android/generated/payload/linux.shs' | sha256sum -c - || exit 1
 android/gradlew -p android --max-workers=1 --no-parallel --no-daemon \
   -Pkotlin.compiler.execution.strategy=in-process \
   '-Dorg.gradle.jvmargs=-Xmx1200m -Dfile.encoding=UTF-8 -XX:+UseSerialGC' \
   :app:packCore --rerun :app:packageDebug --rerun \
   :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --rerun
 python3 android/runtime/verify_apk.py \
+  --expected-runtime-url https://github.com/SHSLabs/SHS-Code/releases/download/v4.4.0-android/linux.shs \
   --instrumentation android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 ```
 
-`android/runtime/base.py` pins the Linux image, Node and launcher inputs by digest. `pack.py` installs 187 pinned Python requirements, a separate llama-cpp-python 0.3.19 wheel, 44 extra Debian packages and a headless browser. `packCore` uses `git ls-files` and current working files: add new source paths to Git before packing. A standalone `python3 android/runtime/pack.py core` refreshes the overlay and digest manifest. A rebuilt Linux archive may have a different hash even for the same versions. The packer selects the GitHub URL only for the published SHA-256. To reproduce that default, use the verified release file at `android/generated/payload/linux.shs` before `packCore`. Other hashes require their own mirror or local file. The verified build used cached dependencies with Gradle `--offline`. Avoid parallel Gradle and emulated workloads on small hosts. Extract full guests on disk: the 512 MiB temporary filesystem on this host cannot fit one.
+`android/runtime/base.py` pins the Linux image, Node and launcher inputs by digest. `pack.py` installs 187 pinned Python requirements, a separate llama-cpp-python 0.3.19 wheel, 44 extra Debian packages and a headless browser. `packCore` uses `git ls-files` and current working files: add new source paths to Git before packing. A standalone `python3 android/runtime/pack.py core` refreshes the overlay and digest manifest. A rebuilt Linux archive may have a different hash even for the same versions. The packer selects the GitHub URL only for the published SHA-256. Other hashes require their own mirror or local file. The verified build used cached dependencies with Gradle `--offline`. Avoid parallel Gradle and emulated workloads on small hosts. Extract full guests on disk: the 512 MiB temporary filesystem on this host cannot fit one.
 
 ### Changes shared with the desktop core
 

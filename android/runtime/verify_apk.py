@@ -31,6 +31,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('apk', nargs='?', type=Path, default=ANDROID / 'app/build/outputs/apk/debug/app-debug.apk')
     parser.add_argument('--instrumentation', type=Path, help='Also verify alignment, matching signer and instrumentation target')
+    parser.add_argument('--expected-runtime-url', help='Require this exact default linux.shs URL in the signed APK')
     parser.add_argument('--tools', type=Path, default=Path(os.environ.get('ANDROID_HOME', '')) / 'build-tools/37.0.0')
     args = parser.parse_args()
     apk = args.apk
@@ -68,6 +69,11 @@ def main():
             assert binary[18:20] == b'\xb7\x00'
             assert binary == (ANDROID / 'generated/jniLibs/arm64-v8a' / lib).read_bytes()
         metadata = json.loads(package.read('assets/runtime.json'))
+        if args.expected_runtime_url is not None:
+            actual_url = metadata['linux.shs'].get('url')
+            if actual_url != args.expected_runtime_url:
+                raise SystemExit('Wrong default runtime URL in assets/runtime.json: '
+                                 f'expected {args.expected_runtime_url!r}, got {actual_url!r}')
         assert 'assets/linux.shs' not in package.namelist() and apk.stat().st_size < 20_000_000
         for name in ('linux.shs', 'core.shs'):
             target = PAYLOAD / name
