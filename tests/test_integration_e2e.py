@@ -474,18 +474,26 @@ class TestCrashRecovery:
 
         async def crash_mid_run():
             from app.agent.shscode import SHSCode
+            second_turn = asyncio.Event()
+
+            class InterruptibleLLM(ScriptedLLM):
+                async def ask_tool(self, messages, tools, **kw):
+                    if self.prompts:
+                        second_turn.set()
+                        await asyncio.Future()  # interrupt during the next model request
+                    return await super().ask_tool(messages, tools, **kw)
+
             agent = SHSCode()
-            agent.llm = ScriptedLLM([
+            agent.llm = InterruptibleLLM([
                 ("tool", ("str_replace_editor", {
                     "command": "create", "path": "calc/partial.py",
                     "file_text": "y = 2\n"})),
-                ("tool", ("code_search", {"mode": "symbol", "query": "add"})),
-            ] + [("tool", ("code_search", {"mode": "symbol", "query": "add"}))
-                 for _ in range(500)])
+            ])
             agent._max_steps = 50
             task = asyncio.create_task(agent.run("task that will crash"))
-            await asyncio.sleep(0.8)
-            task.cancel()               # simulate kill -9 / terminal closed
+            # Wait for the write to be journaled even on a busy/emulated CPU.
+            await asyncio.wait_for(second_turn.wait(), timeout=30)
+            task.cancel()
             try:
                 await task
             except asyncio.CancelledError:
