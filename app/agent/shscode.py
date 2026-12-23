@@ -201,6 +201,7 @@ class SHSCode(ToolCallAgent):
         self._file_edit_count = 0
         self._last_review_at = 0
         self._mcp_proxies = []
+        self._allowed_tools: frozenset[str] | None = None
 
     @staticmethod
     def builtin_tools(task_provider=None, level_provider=None):
@@ -268,6 +269,8 @@ class SHSCode(ToolCallAgent):
                         client.connect(), timeout=timeout_s)
                     self._mcp_clients.append(client)
                     for tool in srv_tools:
+                        if self._allowed_tools is not None and tool.name not in self._allowed_tools:
+                            continue
                         # Name-collision guard: first registration wins.
                         if self.tools.get(tool.name) is None:
                             self.tools.add(tool)

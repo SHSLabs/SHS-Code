@@ -1,6 +1,5 @@
 """Tests for multi-agent routing (AgentRouter, RouteRule, AgentRegistry)."""
 
-import time
 import pytest
 from app.agent.router import RouteRule, AgentConfig, AgentRegistry
 
@@ -80,6 +79,155 @@ def test_registry_lru_eviction():
     assert registry.size == 3
     assert registry.get("a") is None  # Evicted
     assert registry.get("d") == 4
+
+
+def test_lookup_at_capacity_preserves_history():
+    registry = AgentRegistry(cache_size=2)
+    registry.put('alice', 1)
+    registry.put('bob', 2)
+    assert registry.get('alice') == 1
+    assert registry.get('unknown') is None
+    assert registry.size == 2
+    registry.put('carol', 3)
+    assert registry.get('alice') == 1
+    assert registry.get('bob') is None
+
+
+@pytest.mark.parametrize('routed', [True, False])
+async def test_gateway_preserves_busy_agent(routed, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+    from app.messaging import gateway
+    from app.agent import shscode
+    from app.messaging.webchat import WebChatAdapter
+
+    monkeypatch.setattr(gateway, '_CACHE_SIZE', 1)
+    gw = gateway.MessagingGateway(use_router=routed)
+    if routed:
+        gw._router._registry._cache_size = 1
+    first = AsyncMock()
+    second = AsyncMock()
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def answer(text):
+        started.set()
+        await resume.wait()
+        return text
+
+    first.run.side_effect = answer
+    second.run.return_value = 'second'
+    build = Mock(side_effect=[first, second])
+    monkeypatch.setattr(shscode, 'SHSCode', build)
+    client = WebChatAdapter()
+    gw._adapters = [client]
+    await client.start(gw._default_handler)
+    queue = await client.register_connection('one')
+    await client.register_connection('two')
+    task = asyncio.create_task(client.receive_from_client('one', 'first'))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        await client.receive_from_client('two', 'hi')
+        await asyncio.sleep(0)
+        first.cleanup.assert_not_awaited()
+    finally:
+        resume.set()
+        await task
+    await client.receive_from_client('one', 'again')
+    await gw.stop_all()
+    assert [queue.get_nowait()['text'] for _ in range(2)] == ['first', 'again']
+    assert build.call_count == 2
+    first.cleanup.assert_awaited_once()
+    second.cleanup.assert_awaited_once()
+
+
+async def test_adapter_stays_stopped():
+    import asyncio
+    from app.messaging.gateway import MessagingGateway
+    from app.messaging.webchat import WebChatAdapter
+    gw = MessagingGateway(use_router=False)
+    client = WebChatAdapter()
+    gw._adapters = [client]
+    await gw.start_all()
+    await gw.stop_all()
+    await asyncio.sleep(0)
+    assert not client._running
+
+
+def test_server_closes_webhook_gateway(monkeypatch):
+    from fastapi.testclient import TestClient
+    from unittest.mock import AsyncMock
+    from app.server import main, messaging_routes
+    gateway = AsyncMock()
+    monkeypatch.setattr(messaging_routes, '_gateway', gateway)
+    with TestClient(main.app):
+        pass
+    gateway.stop_all.assert_awaited_once()
+    assert messaging_routes._gateway is None
+
+
+async def test_routing_yaml_applies_prompt_and_tools(tmp_workspace, monkeypatch):
+    import sys
+    from pathlib import Path
+    from app.agent.router import AgentRouter
+    from app.config import Config, MCPServerDef
+    from app.schema import Message
+    from app.agent.shscode import SHSCode
+    from app.server import messaging_routes
+    script = str(Path(__file__).parent / 'fixtures/mcp_test_server.py')
+    server = MCPServerDef(name='local', command=sys.executable, args=[script], transport='stdio')
+    monkeypatch.setattr(Config, 'mcp_servers', property(lambda _: [server]))
+    monkeypatch.setenv('SHSCODE_HOME', str(tmp_workspace))
+    (tmp_workspace / 'config.yaml').write_text('''
+agents:
+  definitions:
+    coder:
+      system_prompt: "Focus on Python."
+      tools: [python_execute]
+  routes:
+    - channel: teams
+      agent_name: coder
+''')
+    router = AgentRouter()
+    try:
+        agent = router.get_agent('teams', 'a', 'room')
+        assert isinstance(agent, SHSCode)
+        assert agent.system_prompt == 'Focus on Python.'
+        assert {tool.name for tool in agent.tools} == {'python_execute', 'terminate'}
+        async def answer(messages, **kwargs):
+            assert any('Focus on Python.' in (m.content or '') for m in messages)
+            assert {tool.name for tool in agent.tools} == {'python_execute', 'terminate'}
+            return Message.assistant('as configured')
+        monkeypatch.setattr(agent.llm, 'ask_tool', answer)
+        assert await agent.run('Hi') == 'as configured'
+        other = router.get_agent('discord', 'a', 'room')
+        assert other.system_prompt != agent.system_prompt
+        assert other.tools.get('memory') is not None
+    finally:
+        await router.shutdown()
+    monkeypatch.setattr(messaging_routes, '_gateway', None)
+    gateway = messaging_routes._gw()
+    assert gateway._router is not None
+    assert gateway._router._resolve_route('teams', 'a', 'room') == 'coder'
+    await gateway.stop_all()
+
+
+@pytest.mark.parametrize('settings', [
+    None,
+    {'sandbox_mode': True}, {'workspace_dir': 'another-project'},
+    {'class_path': 'app.agent.shscode.NoSuchAgent'}, {'extra_config': {'invalid_arg': 1}},
+])
+async def test_invalid_route_cannot_silently_run_default(settings):
+    from app.agent.router import AgentRouter
+    router = AgentRouter()
+    if settings is not None:
+        router._configs['custom'] = AgentConfig(name='custom', **settings)
+    router._rules = [RouteRule(agent_name='custom')]
+    try:
+        with pytest.raises((ValueError, RuntimeError, TypeError, AttributeError)):
+            router.get_agent('discord', 'one', 'two')
+        assert router._registry.size == 0
+    finally:
+        await router.shutdown()
 
 
 def test_registry_remove():

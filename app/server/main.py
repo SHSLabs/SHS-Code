@@ -83,6 +83,8 @@ async def _lifespan(application: FastAPI):
     except Exception as e:
         logger.warning(f"[Server] Stale-session recovery failed: {e}")
     yield
+    from app.server.messaging_routes import shutdown_messaging
+    await shutdown_messaging()
     # Cleanup: cancel any still-running background agent tasks AND close
     # their sessions so the registry reflects reality after shutdown.
     bg = getattr(application.state, "background_tasks", set())

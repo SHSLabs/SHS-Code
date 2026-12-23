@@ -6,9 +6,9 @@ Backward compatible — falls back to direct SHSCode creation when
 AgentRouter is not configured.
 """
 import asyncio
-from collections import OrderedDict
 from weakref import WeakValueDictionary
 from typing import Callable, Optional
+from app.agent.router import AgentRegistry, AgentRouter
 from app.messaging.base import BaseMessagingAdapter, IncomingMessage
 from app.messaging.telegram import TelegramAdapter
 from app.messaging.discord import DiscordAdapter
@@ -26,33 +26,6 @@ from app.logger import logger
 
 _CACHE_SIZE = 128
 _IDLE_TTL = 300  # seconds
-
-
-def _safe_create_task(coro):
-    """Safely schedule an async cleanup coroutine.
-
-    Uses asyncio.get_running_loop() instead of the deprecated
-    asyncio.get_event_loop().create_task(). If no loop is running
-    (e.g., called from a sync context during shutdown), logs a warning
-    instead of crashing.
-
-    v3.1 FIX (GC'd cleanup tasks): discarded tasks can be garbage-collected
-    mid-cleanup (asyncio holds only weak refs) — track them strongly here.
-    """
-    try:
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(coro)
-        _BACKGROUND_CLEANUPS.add(task)
-        task.add_done_callback(_BACKGROUND_CLEANUPS.discard)
-        return task
-    except RuntimeError:
-        # No running loop — can't schedule; best-effort log
-        logger.warning("No event loop for async cleanup — coroutine dropped")
-        return None
-
-
-# v3.1: strong references for fire-and-forget cleanup tasks.
-_BACKGROUND_CLEANUPS: set = set()
 
 
 class MessagingGateway:
@@ -76,16 +49,15 @@ class MessagingGateway:
             EmailAdapter(),
             TwitchAdapter(),
         ]
-        self._agent_cache: OrderedDict = OrderedDict()
+        self._direct = AgentRegistry(_CACHE_SIZE, _IDLE_TTL)
+        self._tasks: set[asyncio.Task] = set()
         self._turn_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-        self._last_active: dict[str, float] = {}
         self._approval_pending: dict[str, dict] = {}
         # AgentRouter for per-channel multi-agent routing
         self._router: Optional["AgentRouter"] = None
         self._use_router = use_router
         if use_router:
             try:
-                from app.agent.router import AgentRouter
                 self._router = AgentRouter()
                 logger.info("[Gateway] AgentRouter initialized for multi-agent routing")
             except Exception as e:
@@ -94,11 +66,17 @@ class MessagingGateway:
 
     async def start_all(self, on_message: Optional[Callable] = None) -> None:
         handler = on_message or self._default_handler
-        tasks = []
         for adapter in self._adapters:
             await adapter.connect()
-            tasks.append(asyncio.create_task(adapter.start(handler)))
-        logger.info(f"[Gateway] Started {len(tasks)} platform adapters")
+            task = asyncio.create_task(adapter.start(handler), name=adapter.platform_name)
+            self._tasks.add(task)
+            task.add_done_callback(self._adapter_done)
+        logger.info(f"[Gateway] Started {len(self._adapters)} platform adapters")
+
+    def _adapter_done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error(f"[Gateway] {task.get_name()} stopped: {task.exception()}")
 
     async def send(self, platform: str, channel_id: str, text: str) -> None:
         for adapter in self._adapters:
@@ -117,8 +95,10 @@ class MessagingGateway:
         logger.info(f"[Gateway] Message from {msg.platform}/{msg.user_id}: {msg.text[:80]}")
         try:
             if self._use_router and self._router:
+                registry = self._router._registry
                 agent = self._router.get_agent(msg.platform, msg.user_id, msg.channel_id)
             else:
+                registry = self._direct
                 agent = self._get_or_create_agent(msg.session_key)
         except Exception as e:
             logger.error(f"[Gateway] Agent setup failed: {e}")
@@ -126,6 +106,7 @@ class MessagingGateway:
                             "Error: Could not start the agent. Check the provider and "
                             "agent configuration, then try again.")
             return
+        registry.begin_turn(agent)
         try:
             result = await agent.run(msg.text)
             # Each transport handles its own per-message limits.
@@ -145,47 +126,24 @@ class MessagingGateway:
                 agent._step_count = 0
             except Exception:
                 pass
+            registry.end_turn(agent)
 
     def _get_or_create_agent(self, session_key: str):
-        import time
         from app.agent.shscode import SHSCode
-        now = time.monotonic()
-
-        # Evict idle agents — FIX: call cleanup on evicted agents
-        evict = [k for k, t in self._last_active.items() if now - t > _IDLE_TTL]
-        for k in evict:
-            agent = self._agent_cache.pop(k, None)
-            self._last_active.pop(k, None)
-            # FIX: Call cleanup on evicted agents to release resources
-            if agent is not None and hasattr(agent, "cleanup"):
-                try:
-                    import asyncio as _asyncio
-                    coro = agent.cleanup()
-                    if _asyncio.iscoroutine(coro):
-                        _safe_create_task(coro)
-                except Exception as e:
-                    logger.warning(f"[Gateway] Cleanup error for evicted agent {k}: {e}")
-
-        # LRU eviction if over cache size — FIX: call cleanup on LRU-evicted agents
-        while len(self._agent_cache) >= _CACHE_SIZE:
-            k, agent = self._agent_cache.popitem(last=False)
-            self._last_active.pop(k, None)
-            if agent is not None and hasattr(agent, "cleanup"):
-                try:
-                    import asyncio as _asyncio
-                    coro = agent.cleanup()
-                    if _asyncio.iscoroutine(coro):
-                        _safe_create_task(coro)
-                except Exception as e:
-                    logger.warning(f"[Gateway] Cleanup error for LRU-evicted agent {k}: {e}")
-
-        if session_key not in self._agent_cache:
-            self._agent_cache[session_key] = SHSCode()
-        self._last_active[session_key] = now
-        return self._agent_cache[session_key]
+        agent = self._direct.get(session_key)
+        if agent is None:
+            agent = SHSCode()
+            self._direct.put(session_key, agent)
+        return agent
 
     async def stop_all(self) -> None:
+        tasks = self._tasks - {asyncio.current_task()}
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         for adapter in self._adapters:
             await adapter.disconnect()
+        await self._direct.cleanup_all()
         if self._router:
             await self._router.shutdown()

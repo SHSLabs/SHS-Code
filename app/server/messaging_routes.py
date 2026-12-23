@@ -34,7 +34,7 @@ def _gw():
     global _gateway
     if _gateway is None:
         from app.messaging.gateway import MessagingGateway
-        _gateway = MessagingGateway(use_router=False)
+        _gateway = MessagingGateway()
     return _gateway
 
 
@@ -61,6 +61,18 @@ def _dispatch(messages) -> int:
 
 
 _BACKGROUND: set = set()
+
+
+async def shutdown_messaging() -> None:
+    global _gateway
+    tasks = list(_BACKGROUND)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    if _gateway is not None:
+        await _gateway.stop_all()
+        _gateway = None
 
 
 # ─── channel status (GUI / docs friendly) ──────────────────────────────────

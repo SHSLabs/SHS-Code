@@ -13,7 +13,6 @@ Usage in MessagingGateway:
 """
 
 import asyncio
-import os
 import re
 import time
 from collections import OrderedDict
@@ -51,6 +50,7 @@ def _safe_create_task(coro):
         return task
     except RuntimeError:
         # No running loop — can't schedule; best-effort log
+        coro.close()
         logger.warning("No event loop for async cleanup — coroutine dropped")
         return None
 
@@ -67,8 +67,8 @@ class AgentConfig:
         name: Unique agent identifier (e.g. ``shscode``, ``coder``, ``analyst``).
         system_prompt: Custom system prompt override. ``None`` uses the agent default.
         tools: List of tool names to enable. Empty means all default tools.
-        sandbox_mode: Whether to run code in a sandboxed environment.
-        workspace_dir: Per-agent workspace directory.
+        sandbox_mode: Requests for per-route sandboxing are rejected.
+        workspace_dir: If specified, must match the configured workspace.
         class_path: Dotted import path to the agent class. Defaults to
                     ``app.agent.shscode.SHSCode``.
         extra_config: Arbitrary extra configuration passed to the agent constructor.
@@ -77,7 +77,7 @@ class AgentConfig:
     system_prompt: Optional[str] = None
     tools: list[str] = field(default_factory=list)
     sandbox_mode: bool = False
-    workspace_dir: str = "workspace"
+    workspace_dir: Optional[str] = None
     class_path: str = "app.agent.shscode.SHSCode"
     extra_config: dict[str, Any] = field(default_factory=dict)
 
@@ -143,14 +143,15 @@ class AgentRegistry:
     def __init__(self, cache_size: int = _CACHE_SIZE, idle_ttl: int = _IDLE_TTL) -> None:
         self._cache: OrderedDict[str, Any] = OrderedDict()
         self._last_active: dict[str, float] = {}
-        self._cache_size = cache_size
+        self._busy: set[int] = set()
+        self._cleanups: set[asyncio.Task] = set()
+        self._cache_size = max(1, cache_size)
         self._idle_ttl = idle_ttl
 
     def get(self, key: str) -> Optional[Any]:
         """Get an agent from cache, or None if not found."""
         now = time.monotonic()
         self._evict_idle(now)
-        self._evict_lru()
 
         if key in self._cache:
             self._cache.move_to_end(key)
@@ -162,14 +163,24 @@ class AgentRegistry:
         """Store an agent instance in the cache."""
         now = time.monotonic()
         self._evict_idle(now)
-        self._evict_lru()
-
-        if key in self._cache:
-            self._cache.move_to_end(key)
-            self._cache[key] = agent
-        else:
-            self._cache[key] = agent
+        if key not in self._cache:
+            self._trim(self._cache_size - 1)
+        self._cache[key] = agent
+        self._cache.move_to_end(key)
         self._last_active[key] = now
+
+    def begin_turn(self, agent: Any) -> None:
+        self._busy.add(id(agent))
+
+    def end_turn(self, agent: Any) -> None:
+        self._busy.discard(id(agent))
+        # Idle time starts when the reply finishes, even on a long run.
+        for key, cached in self._cache.items():
+            if cached is agent:
+                self._last_active[key] = time.monotonic()
+                self._cache.move_to_end(key)
+                break
+        self._trim(self._cache_size)
 
     def remove(self, key: str) -> Optional[Any]:
         """Remove and return an agent from the cache."""
@@ -179,6 +190,8 @@ class AgentRegistry:
 
     async def cleanup_all(self) -> None:
         """Clean up all cached agent instances (call cleanup on each)."""
+        if self._cleanups:
+            await asyncio.gather(*self._cleanups, return_exceptions=True)
         for key, agent in list(self._cache.items()):
             try:
                 if hasattr(agent, "cleanup"):
@@ -187,6 +200,7 @@ class AgentRegistry:
                 logger.warning(f"[AgentRegistry] Cleanup error for {key}: {e}")
         self._cache.clear()
         self._last_active.clear()
+        self._busy.clear()
 
     @property
     def size(self) -> int:
@@ -200,38 +214,36 @@ class AgentRegistry:
         coroutines are scheduled fire-and-forget via ``_safe_create_task``
         so eviction is never blocked by cleanup.
         """
-        evict = [
-            k for k, t in self._last_active.items()
-            if now - t > self._idle_ttl
-        ]
-        for k in evict:
-            agent = self._cache.pop(k, None)
-            self._last_active.pop(k, None)
-            # Schedule async cleanup on evicted agents (fire-and-forget)
-            # so we don't block the sync eviction path.
-            if agent is not None and hasattr(agent, "cleanup"):
-                try:
-                    coro = agent.cleanup()
-                    if asyncio.iscoroutine(coro):
-                        _safe_create_task(coro)
-                except Exception as e:
-                    logger.warning(f"[AgentRegistry] Cleanup error during eviction for {k}: {e}")
-            logger.debug(f"[AgentRegistry] Evicted idle agent: {k}")
+        for key, last in list(self._last_active.items()):
+            if now - last > self._idle_ttl and id(self._cache[key]) not in self._busy:
+                self._evict(key)
 
-    def _evict_lru(self) -> None:
-        """Evict least-recently-used agents when exceeding cache size."""
-        while len(self._cache) >= self._cache_size:
-            k, agent = self._cache.popitem(last=False)
-            self._last_active.pop(k, None)
-            # Schedule async cleanup on LRU-evicted agents (fire-and-forget)
-            if agent is not None and hasattr(agent, "cleanup"):
-                try:
-                    coro = agent.cleanup()
-                    if asyncio.iscoroutine(coro):
-                        _safe_create_task(coro)
-                except Exception as e:
-                    logger.warning(f"[AgentRegistry] Cleanup error during LRU eviction for {k}: {e}")
-            logger.debug(f"[AgentRegistry] LRU evicted agent: {k}")
+    def _trim(self, limit: int) -> None:
+        # Allow temporary overflow if every slot is in use. The next turn
+        # to finish will restore the bound without closing a live agent.
+        if len(self._cache) <= limit:
+            return
+        for key in list(self._cache):
+            if id(self._cache[key]) not in self._busy:
+                self._evict(key)
+                if len(self._cache) <= limit:
+                    break
+
+    def _evict(self, key: str) -> None:
+        agent = self.remove(key)
+        if not hasattr(agent, 'cleanup'):
+            return
+
+        async def cleanup():
+            try:
+                await agent.cleanup()
+            except Exception as exc:
+                logger.warning(f"[AgentRegistry] Cleanup failed for {key}: {exc}")
+
+        task = _safe_create_task(cleanup())
+        if task is not None:
+            self._cleanups.add(task)
+            task.add_done_callback(self._cleanups.discard)
 
 
 class AgentRouter:
@@ -291,10 +303,7 @@ class AgentRouter:
     def _load_agents_from_yaml(self) -> Optional[dict[str, Any]]:
         """Try loading agents config from the config.yaml file."""
         try:
-            from pathlib import Path as P
-            import os
-            home = P(env.home_dir())
-            for candidate in [home / "config.yaml", P("config.yaml")]:
+            for candidate in [env.home_dir() / "config.yaml", Path("config.yaml")]:
                 if candidate.exists():
                     try:
                         import yaml
@@ -325,31 +334,20 @@ class AgentRouter:
             name="shscode",
             class_path="app.agent.shscode.SHSCode",
             sandbox_mode=defaults.get("sandbox_mode", False),
-            workspace_dir=defaults.get("workspace_dir", "workspace"),
+            workspace_dir=defaults.get("workspace_dir"),
         )
 
         for name, defn in definitions.items():
-            if name == "manus":  # legacy alias
-                # Override shscode defaults
-                self._configs["shscode"] = AgentConfig(
-                    name=name,
-                    system_prompt=defn.get("system_prompt"),
-                    tools=defn.get("tools", []),
-                    sandbox_mode=defn.get("sandbox_mode", defaults.get("sandbox_mode", False)),
-                    workspace_dir=defn.get("workspace_dir", defaults.get("workspace_dir", "workspace")),
-                    class_path=defn.get("class_path", "app.agent.shscode.SHSCode"),
-                    extra_config=defn.get("extra_config", {}),
-                )
-            else:
-                self._configs[name] = AgentConfig(
-                    name=name,
-                    system_prompt=defn.get("system_prompt"),
-                    tools=defn.get("tools", []),
-                    sandbox_mode=defn.get("sandbox_mode", defaults.get("sandbox_mode", False)),
-                    workspace_dir=defn.get("workspace_dir", defaults.get("workspace_dir", "workspace")),
-                    class_path=defn.get("class_path", "app.agent.shscode.SHSCode"),
-                    extra_config=defn.get("extra_config", {}),
-                )
+            key = "shscode" if name == "manus" else name
+            self._configs[key] = AgentConfig(
+                name=name,
+                system_prompt=defn.get("system_prompt"),
+                tools=defn.get("tools", []),
+                sandbox_mode=defn.get("sandbox_mode", defaults.get("sandbox_mode", False)),
+                workspace_dir=defn.get("workspace_dir", defaults.get("workspace_dir")),
+                class_path=defn.get("class_path", "app.agent.shscode.SHSCode"),
+                extra_config=defn.get("extra_config", {}),
+            )
             logger.debug(f"[AgentRouter] Registered agent config: {name}")
 
         # Parse routing rules
@@ -409,42 +407,35 @@ class AgentRouter:
         """
         for rule in self._rules:
             if rule.matches(platform, user_id, channel_id):
-                if rule.agent_name in self._configs:
-                    logger.debug(
-                        f"[AgentRouter] Routed {platform}/{user_id} → {rule.agent_name}"
-                    )
-                    return rule.agent_name
-                else:
-                    logger.warning(
-                        f"[AgentRouter] Route matched {rule.agent_name} but config not found, "
-                        f"falling back to shscode"
-                    )
-                    return "shscode"
+                return 'shscode' if rule.agent_name == 'manus' else rule.agent_name
         return "shscode"
 
     def _create_agent(self, agent_name: str):
         """Instantiate an agent from its configuration."""
         config = self._configs.get(agent_name)
         if not config:
-            logger.warning(
-                f"[AgentRouter] No config for '{agent_name}', creating default SHSCode"
-            )
-            from app.agent.shscode import SHSCode
-            return SHSCode()
+            raise ValueError(f"No agent definition for '{agent_name}'")
 
-        try:
-            cls = self._import_class(config.class_path)
-            logger.info(
-                f"[AgentRouter] Creating agent '{config.name}' via {config.class_path}"
-            )
-            return cls()
-        except Exception as e:
-            logger.error(
-                f"[AgentRouter] Failed to create agent '{agent_name}': {e}, "
-                f"falling back to SHSCode"
-            )
-            from app.agent.shscode import SHSCode
-            return SHSCode()
+        # A matched route must not silently run a default agent with a
+        # different prompt, tool set or workspace when setup fails.
+        if config.sandbox_mode:
+            raise ValueError(f"Agent '{agent_name}': per-route sandboxing is unavailable")
+        if config.workspace_dir:
+            from app.config import Config
+            if Path(config.workspace_dir).resolve() != Path(Config.get().workspace_dir).resolve():
+                raise ValueError(f"Agent '{agent_name}' requires a different workspace")
+        cls = self._import_class(config.class_path)
+        logger.info(f"[AgentRouter] Creating agent '{config.name}' via {config.class_path}")
+        agent = cls(**config.extra_config)
+        if config.system_prompt is not None:
+            agent.system_prompt = config.system_prompt
+        if config.tools:
+            from app.tool.base import ToolCollection
+            from app.tool.selector import ToolSelector
+            agent._allowed_tools = frozenset(config.tools) | {'terminate'}
+            agent.tools = ToolCollection(*(t for t in agent.tools if t.name in agent._allowed_tools))
+            agent._selector = ToolSelector(tool_names=[t.name for t in agent.tools])
+        return agent
 
     @staticmethod
     def _import_class(dotted_path: str):

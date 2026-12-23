@@ -9,9 +9,6 @@ Per-channel multi-agent routing with configurable route rules, LRU-cached agent 
 Add to `config.yaml`:
 ```yaml
 agents:
-  defaults:
-    sandbox_mode: false
-    workspace_dir: workspace
   definitions:
     coder:
       class_path: app.agent.shscode.SHSCode
@@ -20,6 +17,7 @@ agents:
   routes:
     - channel: discord
       agent_name: coder
+    - channel: telegram
       user_id: "admin_.*"
       agent_name: shscode
     - chat_id: "general"
@@ -33,4 +31,9 @@ Priority-ordered evaluation. Supports exact string and regex patterns for channe
 LRU cache (64 agents, 300s idle TTL). Automatic eviction. Session key: `{route}:{platform}:{user_id}:{channel_id}`.
 
 ## Integration
-Used by `MessagingGateway` when `use_router=True` (default). Falls back to legacy direct SHSCode creation.
+`MessagingGateway` uses the router by default, including for webhook messages.
+Unmatched messages use the default agent. A nonempty `tools` list limits both
+built-in and MCP tools; `terminate` stays available to finish the turn.
+Agents share the configured workspace. A different `workspace_dir` or a request
+for per-route sandboxing fails setup. Use a separate instance for a different
+workspace. Check server logs for the cause of a setup error.
