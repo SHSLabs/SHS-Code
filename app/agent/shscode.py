@@ -200,6 +200,7 @@ class SHSCode(ToolCallAgent):
         super().__init__(tools=tools, mode=mode, session_id=session_id)
         self._file_edit_count = 0
         self._last_review_at = 0
+        self._mcp_proxies = []
 
     @staticmethod
     def builtin_tools(task_provider=None, level_provider=None):
@@ -270,6 +271,7 @@ class SHSCode(ToolCallAgent):
                         # Name-collision guard: first registration wins.
                         if self.tools.get(tool.name) is None:
                             self.tools.add(tool)
+                            self._mcp_proxies.append(tool)
                             added += 1
                     if srv_tools:
                         logger.info(
@@ -293,10 +295,17 @@ class SHSCode(ToolCallAgent):
     async def run(self, prompt: str) -> str:
         # v3.0: surface MCP tools BEFORE the first think so the model can
         # actually use them in this run (bounded, non-fatal).
-        await self._load_mcp_tools()
         try:
+            await self._load_mcp_tools()
             return await super().run(prompt)
         finally:
+            if self._mcp_proxies:
+                from app.tool.selector import ToolSelector
+                for proxy in self._mcp_proxies:
+                    if self.tools.get(proxy.name) is proxy:
+                        self.tools._tools.pop(proxy.name)
+                self._mcp_proxies.clear()
+                self._selector = ToolSelector(tool_names=list(self.tools._tools))
             for client in getattr(self, "_mcp_clients", []) or []:
                 try:
                     await client.disconnect()

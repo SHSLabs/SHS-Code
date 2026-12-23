@@ -10,7 +10,7 @@ from typing import Any, Optional
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.tool.base import ToolCollection
 from app.tool.bash import Bash
@@ -37,6 +37,11 @@ async def require_api_key(key: Optional[str] = Depends(_api_key_header)) -> None
         return
     if key != expected:
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+class CallRequest(BaseModel):
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 def build_mcp_server() -> FastAPI:
@@ -75,10 +80,6 @@ def build_mcp_server() -> FastAPI:
         StrReplaceEditor(),
         Terminate(),
     )
-
-    class CallRequest(BaseModel):
-        name: str
-        arguments: dict[str, Any] = {}
 
     @app.get("/tools/list", dependencies=[Depends(require_api_key)])
     async def list_tools() -> dict:

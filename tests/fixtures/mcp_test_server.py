@@ -44,6 +44,8 @@ def handle(method, params, req_id):
         name = params.get("name")
         args = params.get("arguments", {})
         if name == "echo":
+            if args.get('split'):
+                return {'content': [{'type': 'text', 'text': part} for part in ('one', 'two')]}
             return {"content": [{"type": "text", "text": f"echo: {args.get('text', '')}"}]}
         if name == "fail":
             return {"content": [{"type": "text", "text": "tool exploded"}], "isError": True}

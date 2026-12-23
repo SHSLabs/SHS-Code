@@ -43,6 +43,9 @@ class MCPClient:
         self._rpc_lock = asyncio.Lock()
 
     async def connect(self) -> ToolCollection:
+        if self._connected:
+            return self._tools
+        self._tools = ToolCollection()
         try:
             if self.transport == "stdio":
                 await self._connect_stdio()
@@ -81,7 +84,7 @@ class MCPClient:
         # tools/list — standard MCP servers reject requests without it.
         await self._initialize()
         tools_raw = await self._rpc("tools/list", {})
-        self._register_tools(tools_raw.get("tools", []))
+        self._register_tools(tools_raw.get('tools'))
         logger.info(f"[MCP:{self.name}] Connected via stdio, {len(self._tools)} tools.")
 
     async def _drain_stderr(self) -> None:
@@ -124,14 +127,17 @@ class MCPClient:
             import aiohttp
             async with aiohttp.ClientSession() as session:
                 async with session.get(f"{self.url}/tools/list", timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    resp.raise_for_status()
                     data = await resp.json()
-            self._register_tools(data.get("tools", []))
+            self._register_tools(data.get('tools'))
             logger.info(f"[MCP:{self.name}] Connected via SSE, {len(self._tools)} tools.")
         except Exception as e:
             logger.error(f"[MCP:{self.name}] SSE connection failed: {e}")
             raise
 
     def _register_tools(self, tools_raw: list[dict]) -> None:
+        if not isinstance(tools_raw, list):
+            raise ValueError('MCP discovery response is missing a tools list')
         for t in tools_raw:
             proxy = MCPProxyTool(
                 name=t["name"],
@@ -148,7 +154,7 @@ class MCPClient:
         # response id is now matched to the REQUEST id, and a lock
         # serializes RPCs on one client.
         if not self._process:
-            return {}
+            raise ConnectionError('MCP process is not connected')
         request_id = str(uuid.uuid4())
         msg = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
         async with self._rpc_lock:
@@ -161,26 +167,44 @@ class MCPClient:
                     line = await asyncio.wait_for(self._process.stdout.readline(), timeout=15)
                 except asyncio.TimeoutError:
                     logger.warning(f"[MCP:{self.name}] RPC timeout waiting for id {request_id}")
-                    return {}
+                    raise TimeoutError(f'MCP {method} timed out') from None
                 if not line:
-                    return {}
+                    raise ConnectionError(f'MCP server closed the stream during {method}')
                 try:
                     data = json.loads(line)
                 except json.JSONDecodeError:
                     continue  # non-JSON noise line
-                if data.get("id") != request_id:
+                if not isinstance(data, dict) or data.get("id") != request_id:
                     continue  # notification / someone else's response / server request
                 if "error" in data:
                     raise RuntimeError(f"MCP error: {data['error']}")
-                return data.get("result", {})
-        return {}
+                if not isinstance(data.get('result'), dict):
+                    raise RuntimeError(f'Invalid MCP result for {method}')
+                return data['result']
+        raise RuntimeError(f'No matching MCP response for {method}')
+
+    @staticmethod
+    def _tool_result(data: dict) -> ToolResult:
+        blocks = data.get('content')
+        if not isinstance(blocks, list):
+            return ToolResult(error='Invalid MCP tool response: missing content')
+        text = '\n'.join(item['text'] for item in blocks
+                         if isinstance(item, dict) and isinstance(item.get('text'), str))
+        if data.get('isError'):
+            return ToolResult(error=f'MCP tool error: {text or "no details"}')
+        if blocks and not text:
+            return ToolResult(error='MCP tool returned no readable text')
+        return ToolResult(output=text)
 
     async def call_tool(self, name: str, arguments: dict) -> ToolResult:
         if self.transport == "stdio":
-            result = await self._rpc("tools/call", {"name": name, "arguments": arguments})
-            content = result.get("content", [{}])
-            text = content[0].get("text", "") if content else ""
-            return ToolResult(output=text)
+            if not self._connected:
+                return ToolResult(error='MCP process is not connected')
+            try:
+                result = await self._rpc('tools/call', {'name': name, 'arguments': arguments})
+                return self._tool_result(result)
+            except Exception as e:
+                return ToolResult(error=f'MCP call failed: {e}')
         elif self.transport == "sse":
             try:
                 import aiohttp
@@ -198,13 +222,7 @@ class MCPClient:
                             return ToolResult(
                                 error=f"MCP SSE call failed: HTTP {resp.status} — {body}")
                         data = await resp.json()
-                if data.get("isError"):
-                    content = data.get("content", [{}])
-                    text = content[0].get("text", "") if content else ""
-                    return ToolResult(error=f"MCP tool error: {text[:500]}")
-                content = data.get("content", [{}])
-                text = content[0].get("text", "") if content else ""
-                return ToolResult(output=text)
+                return self._tool_result(data)
             except Exception as e:
                 return ToolResult(error=str(e))
         return ToolResult(error="Not connected")
