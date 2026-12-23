@@ -654,7 +654,7 @@ class BaseAgent(ABC):
                     already = (prior and prior[-1]["role"] == "assistant"
                                and (prior[-1]["content"] or "").strip() == final_answer)
                     if not already:
-                        self._log_db_message("assistant", final_answer[:4000])
+                        self._log_db_message("assistant", final_answer)
                         # flush immediately — the next process may read soon
                         for t in list(getattr(self, "_pending_db_tasks", [])):
                             try:

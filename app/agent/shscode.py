@@ -196,7 +196,14 @@ class SHSCode(ToolCallAgent):
         # The DAG/verify tools share the live journal task
         self._task_ref = lambda: (self.journal, self._journal_task_id)
 
-        tools = ToolCollection(
+        tools = self.builtin_tools(self._task_ref, lambda: self._verification_level())
+        super().__init__(tools=tools, mode=mode, session_id=session_id)
+        self._file_edit_count = 0
+        self._last_review_at = 0
+
+    @staticmethod
+    def builtin_tools(task_provider=None, level_provider=None):
+        return ToolCollection(
             PythonExecute(),
             NodeExecute(),
             StrReplaceEditor(),
@@ -208,18 +215,14 @@ class SHSCode(ToolCallAgent):
             MemoryTool(),
             SkillManagerTool(),
             CrossSessionSearch(),
-            DelegateTool(task_provider=self._task_ref),
+            DelegateTool(task_provider=task_provider),
             AskHuman(),
             CodeSearchTool(),
             ProjectIntelTool(),
-            TaskDagTool(task_provider=self._task_ref),
-            VerifyTool(journal_task_provider=self._task_ref, level_provider=lambda: self._verification_level()),
+            TaskDagTool(task_provider=task_provider),
+            VerifyTool(journal_task_provider=task_provider, level_provider=level_provider),
             Terminate(),
         )
-        super().__init__(tools=tools, mode=mode, session_id=session_id)
-        # File-edit milestone counter → review phase
-        self._file_edit_count = 0
-        self._last_review_at = 0
 
     def _note_file_edit(self) -> None:
         self._file_edit_count += 1

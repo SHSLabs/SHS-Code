@@ -1,0 +1,102 @@
+"""Exercise the HTTP and socket boundaries with the real agent loop."""
+import asyncio
+import base64
+
+import pytest
+
+
+@pytest.fixture
+def client(tmp_workspace, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.db.session import SessionDB
+    from app.server import main
+    from app.schema import Message
+    from app.llm.llm import LLM
+
+    async def reply(self, messages, **kwargs):
+        text = next(m.content for m in reversed(messages) if m.role.value == 'user')
+        if 'SLOW' in text:
+            await asyncio.sleep(5)
+        if 'FAIL' in text:
+            raise ValueError('Provider unavailable')
+        return Message.assistant('A' * 5124 if 'LONG' in text else 'Reply: ' + text)
+
+    monkeypatch.setattr(LLM, 'ask_tool', reply)
+    monkeypatch.setattr(main, 'db', SessionDB())
+    with TestClient(main.app) as api:
+        yield api
+    main.db.close()
+
+
+def test_sync_turns(client):
+    first = client.post('/run/sync', json={'prompt': 'Hi'}).json()
+    assert first['output'] == 'Reply: Hi'
+    sid = first['session_id']
+    second = client.post('/run/sync', json={'session_id': sid, 'prompt': 'Hi FAIL'}).json()
+    assert second['session_id'] == sid and second['status'] == 'error'
+    for limit in [False, -1, 0, 0.5]:
+        assert client.post('/run/sync', json={'prompt': 'Hi', 'max_steps': limit}).is_client_error
+    assert client.post('/run/sync', json={'prompt': 'Hi', 'session_id': 'missing'}).status_code == 404
+
+
+def terminal(ws):
+    while True:
+        frame = ws.receive_json()
+        if frame['type'] in ('agent_done', 'agent_error', 'error', 'agent_cancelled'):
+            return frame
+
+
+@pytest.mark.parametrize('path', ['/ws/', '/ws/chat/'])
+def test_socket_lifecycle(client, path):
+    with client.websocket_connect(path + 'turn') as ws:
+        assert ws.receive_json()['type'] == 'connected'
+        assert client.get('/sessions/turn').status_code == 404
+        for data in [[], {'prompt': 1}, {'prompt': 'Hi', 'max_steps': 0}, {'prompt': 'Hi', 'max_steps': 'x'}]:
+            ws.send_json(data)
+            assert ws.receive_json()['type'] == 'error'
+        ws.send_json({'prompt': 'Hi SLOW'})
+        while ws.receive_json()['type'] != 'step_start':
+            pass
+        assert client.post('/run', json={'prompt': 'Hi', 'session_id': 'turn'}).status_code == 409
+        assert client.post('/sessions/turn/cancel').json()['cancelled']
+        assert terminal(ws)['type'] == 'agent_cancelled'
+        assert client.get('/sessions/turn').json()['session']['state'] == 'interrupted'
+        ws.send_json({'prompt': 'Hi FAIL'})
+        assert terminal(ws)['type'] == 'agent_error'
+        ws.send_json({'prompt': 'Hi again'})
+        assert terminal(ws)['output'] == 'Reply: Hi again'
+
+
+def test_socket_long_reply(client):
+    with client.websocket_connect('/ws/chat/long') as ws:
+        ws.receive_json()
+        ws.send_json({'prompt': 'Hi LONG'})
+        assert terminal(ws)['output'] == 'A' * 5124
+        rows = client.get('/sessions/long/messages').json()['messages']
+        assert [m['content'] for m in rows] == ['Hi LONG', 'A' * 5124]
+
+
+def test_socket_attachment(client):
+    with client.websocket_connect('/ws/chat/files') as ws:
+        ws.receive_json()
+        for raw in [b'\x00\xff', b'sample text']:
+            ws.send_json({'prompt': '', 'files': [{'name': 'notes.txt', 'data': base64.b64encode(raw).decode()}]})
+            frame = terminal(ws)
+            if b'\x00' in raw:
+                assert frame['type'] == 'error'
+            else:
+                assert 'sample text' in frame['output'] and 'notes.txt' in frame['output']
+
+
+def test_tools_and_memory(client, monkeypatch):
+    from app.memory.long_term import LongTermMemory
+    closed = []
+    close = LongTermMemory.close
+    def record(self):
+        closed.append(self)
+        close(self)
+    monkeypatch.setattr(LongTermMemory, 'close', record)
+    assert client.get('/memory').status_code == 200
+    assert closed
+    names = {t['name'] for t in client.get('/tools').json()['tools']}
+    assert {'memory', 'node_execute', 'python_execute', 'terminate'} <= names

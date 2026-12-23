@@ -16,6 +16,7 @@ Run with:
 """
 
 import asyncio
+import base64
 import json
 import os
 import time
@@ -33,7 +34,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 from app.db.session import SessionDB
 from app.logger import logger
@@ -299,6 +300,8 @@ class StreamingSHSCode:
         agent = SHSCode(mode=self.mode, session_id=self.session_id)
         if self.max_steps is not None:
             agent._max_steps = self.max_steps
+            agent._max_steps_explicit = True
+            agent._max_steps_source = 'request'
 
         original_step = agent.step
 
@@ -331,12 +334,18 @@ class StreamingSHSCode:
                 "event": "agent_start", "type": "agent_start",
                 "prompt": prompt[:200], "ts": time.time()})
             final = await agent.run(prompt)
-            self.last_state = getattr(agent.state, "value", str(agent.state))
+            self.last_state = agent.run_status
             self.last_step_count = agent._step_count
+            if self.last_state == 'error':
+                self.last_error = final
+                await manager.send(self.session_id, {
+                    'event': 'agent_error', 'type': 'agent_error', 'error': final,
+                    'steps': agent._step_count, 'ts': time.time()})
+                return final
             await manager.send(self.session_id, {
                 "event": "agent_done", "type": "agent_done",
-                "output": final[:4000],
-                "state": agent.state.value,
+                "output": final,
+                "state": self.last_state,
                 "finish_reason": getattr(agent, "_finish_reason", ""),
                 "steps": agent._step_count,
                 "ts": time.time(),
@@ -370,7 +379,7 @@ class RunRequest(BaseModel):
     # the old hardcoded ``= 30`` here silently stomped any configured value
     # on every GUI/API run, which is exactly the bug the user hit: they
     # configured 80, the runtime used 30.
-    max_steps: Optional[int] = None
+    max_steps: Optional[StrictInt] = None
     session_id: Optional[str] = None   # v4.0.1: continue an existing session
     # v4.3.0: run the task as a DETACHED OS process instead of an in-server
     # asyncio task — survives server restarts and shell/session death.
@@ -395,8 +404,11 @@ async def root():
     return {"message": "SHS Code Agent Server — connect via /ws/<session_id>"}
 
 
-@app.post("/run", response_model=RunResponse, dependencies=[Depends(require_api_key)])
-async def run_agent(req: RunRequest):
+async def _resolve_run(req: RunRequest, *, create_named=False):
+    if not req.prompt.strip():
+        raise HTTPException(400, 'No prompt provided')
+    if req.mode.lower() not in ('plan', 'build'):
+        raise HTTPException(400, 'Mode must be plan or build')
     mode = AgentMode.PLAN if req.mode.lower() == "plan" else AgentMode.BUILD
     mode_str = mode.value
     # v4.3.0: an explicitly supplied max_steps must be a positive integer —
@@ -411,11 +423,22 @@ async def run_agent(req: RunRequest):
     if req.session_id:
         row = await db.get_session(req.session_id)
         if row is None:
-            raise HTTPException(status_code=404, detail="session not found")
+            if not create_named:
+                raise HTTPException(status_code=404, detail="session not found")
+            await db.create_session(req.prompt, mode=mode_str, session_id=req.session_id)
         session_id = req.session_id
     else:
         session_id = await db.create_session(req.prompt, mode=mode_str)  # Fix: use enum value
 
+    current = getattr(app.state, 'session_tasks', {}).get(session_id)
+    if current and not current.done():
+        raise HTTPException(409, 'A run is already active in this session.')
+    return session_id, mode
+
+
+@app.post("/run", response_model=RunResponse, dependencies=[Depends(require_api_key)])
+async def run_agent(req: RunRequest):
+    session_id, mode = await _resolve_run(req)
     # v4.3.0 (lifecycle): a DETACHED run is a double-forked OS process — it
     # survives this server's restart/death, keeps checkpointing to the
     # sessions DB, and is resumable. In-server asyncio tasks (below) die
@@ -433,16 +456,28 @@ async def run_agent(req: RunRequest):
         return RunResponse(session_id=session_id, status="detached",
                            run_id=run_id, log_path=info.get("log_path"))
 
+    _start_turn(req, session_id, mode)
+    return RunResponse(session_id=session_id, status='running')
+
+
+def _start_turn(req: RunRequest, session_id: str, mode: AgentMode) -> asyncio.Task:
+    """Use one cancellable child per session for HTTP and both sockets."""
     async def _run():
         streamer = StreamingSHSCode(session_id=session_id, mode=mode, max_steps=req.max_steps)
         try:
-            await streamer.run(req.prompt)
+            output = await streamer.run(req.prompt)
+            return RunResponse(session_id=session_id, status=streamer.last_state, output=output)
         except asyncio.CancelledError:
-            # Shutdown: BaseAgent.run's finally already closed the session as
-            # 'interrupted'. Nothing more to do.
-            raise
+            row = await db.get_session(session_id)
+            if row and row['state'] == 'running':
+                await db.close_session(session_id, state='interrupted', step_count=streamer.last_step_count)
+            await manager.send(session_id, {'event': 'agent_cancelled', 'type': 'agent_cancelled',
+                                            'state': 'interrupted', 'steps': streamer.last_step_count})
+            return RunResponse(session_id=session_id, status='interrupted')
         except Exception as e:
             logger.error(f"[Server] Agent run error: {e}")
+            if not streamer.last_error:
+                await manager.send(session_id, {'event': 'agent_error', 'type': 'agent_error', 'error': str(e)})
             # Defense in depth: the agent closes its session in its own
             # finally, but if anything slipped through, close it now with
             # the real error so the registry never stays 'running'.
@@ -455,6 +490,7 @@ async def run_agent(req: RunRequest):
                         error=str(e)[:2048])
             except Exception:
                 pass
+            return RunResponse(session_id=session_id, status='error', output=str(e))
 
     # Fix: store task reference to prevent GC and lost errors
     task = asyncio.create_task(_run())
@@ -464,40 +500,20 @@ async def run_agent(req: RunRequest):
     app.state.background_tasks = _bg
     _st = getattr(app.state, 'session_tasks', {})
     _st[session_id] = task
-    task.add_done_callback(lambda _t, _sid=session_id: _st.pop(_sid, None))
+    def unregister(done):
+        if _st.get(session_id) is done:
+            _st.pop(session_id, None)
+    task.add_done_callback(unregister)
     app.state.session_tasks = _st
-    return RunResponse(session_id=session_id, status="running")
+    return task
 
 
 @app.post("/run/sync", response_model=RunResponse, dependencies=[Depends(require_api_key)])
 async def run_agent_sync(req: RunRequest):
-    from app.agent.shscode import SHSCode
-    mode = AgentMode.PLAN if req.mode.lower() == "plan" else AgentMode.BUILD
-    mode_str = mode.value
-    session_id = await db.create_session(req.prompt, mode=mode_str)  # Fix: use enum value
-    try:
-        agent = SHSCode(mode=mode, session_id=session_id)
-        agent._max_steps = req.max_steps
-        output = await agent.run(req.prompt)
-        # SHS Code FIX (registry regression): BaseAgent.run closes the session
-        # itself (including injected ids) with the real state + step count.
-        # This close is a verification layer — it only fires if the agent's
-        # own close somehow missed, and uses REAL values (never 0).
-        row = await db.get_session(session_id)
-        if row and row.get("state") == "running":
-            await db.close_session(
-                session_id, state="finished", step_count=agent._step_count)
-        return RunResponse(session_id=session_id, status="finished", output=output)
-    except Exception as e:
-        # SHS Code FIX: preserve the REAL step count on the error path (the
-        # agent's own finally already closed the session; only repair if it
-        # somehow stayed open — never clobber progress back to 0).
-        row = await db.get_session(session_id)
-        if row and row.get("state") == "running":
-            await db.close_session(session_id, state="error",
-                                   step_count=row.get("step_count") or 0,
-                                   error=str(e)[:2048])
-        raise HTTPException(status_code=500, detail=str(e))
+    if req.detach:
+        raise HTTPException(400, 'Use /run for detached runs.')
+    session_id, mode = await _resolve_run(req)
+    return await _start_turn(req, session_id, mode)
 
 
 @app.get("/sessions", dependencies=[Depends(require_api_key)])
@@ -1089,10 +1105,10 @@ async def memory_view():
             out[label] = {"path": str(path), "content": "", "error": str(e)}
     try:
         ltm = LongTermMemory()
-        out["long_term"] = {
-            "count": await ltm.count(),
-            "recent": await ltm.get_recent(10),
-        }
+        try:
+            out['long_term'] = {'count': await ltm.count(), 'recent': await ltm.get_recent(10)}
+        finally:
+            ltm.close()
     except Exception as e:
         out["long_term"] = {"count": 0, "recent": [], "error": str(e)[:200]}
     return out
@@ -1162,19 +1178,69 @@ async def get_tool_calls(session_id: str):
 
 @app.get("/tools")
 async def list_tools():
-    from app.tool.base import ToolCollection
-    from app.tool.python_execute import PythonExecute
-    from app.tool.bash import Bash
-    from app.tool.web_search import WebSearch
-    from app.tool.str_replace_editor import StrReplaceEditor
-    from app.tool.terminate import Terminate
-    # FIX: cleanup() must be called to terminate the Bash persistent subprocess
-    tools = ToolCollection(PythonExecute(), Bash(), WebSearch(), StrReplaceEditor(), Terminate())
+    from app.agent.shscode import SHSCode
+    tools = SHSCode.builtin_tools()
     try:
         schemas = tools.to_openai_schemas()
         return {"tools": [{"name": s["function"]["name"], "description": s["function"]["description"]} for s in schemas]}
     finally:
         await tools.cleanup_all()
+
+
+def _socket_prompt(msg: dict) -> str:
+    prompt = msg.get('prompt', '')
+    files = msg.get('files', [])
+    if not isinstance(prompt, str) or not isinstance(files, list):
+        raise ValueError('Expected prompt text and a list of attachments.')
+    parts = [prompt.strip()] if prompt.strip() else []
+    remaining = 64 * 1024
+    for file in files:
+        if not isinstance(file, dict) or not isinstance(file.get('data'), str):
+            raise ValueError('Invalid attachment.')
+        name = file.get('name')
+        if not isinstance(name, str) or not name.strip() or len(name) > 255:
+            raise ValueError('Invalid attachment name.')
+        if len(file['data']) > 4 * ((remaining + 2) // 3):
+            raise ValueError('Attach up to 64 KiB of UTF-8 text in total.')
+        try:
+            raw = base64.b64decode(file['data'], validate=True)
+            text = raw.decode('utf-8')
+        except ValueError as exc:
+            raise ValueError('Attachments must be UTF-8 text files.') from exc
+        remaining -= len(raw)
+        if not text or '\0' in text or remaining < 0:
+            raise ValueError('Attach nonempty UTF-8 text files up to 64 KiB total.')
+        parts.append(f'Attached file: {name}\n{text}')
+    return '\n\n'.join(parts)
+
+
+async def _socket_turns(websocket: WebSocket, session_id: str):
+    await websocket.send_json({'type': 'connected', 'session_id': session_id,
+                               'message': 'SHS Code ready. Send a prompt to start.'})
+    while True:
+        frame = await websocket.receive()
+        if frame['type'] == 'websocket.disconnect':
+            return
+        try:
+            msg = json.loads(frame.get('text') or '')
+            if not isinstance(msg, dict):
+                raise ValueError('Expected a JSON object.')
+            if msg.get('type') == 'ping':
+                await websocket.send_json({'type': 'pong'})
+                continue
+            limit = msg.get('max_steps')
+            if isinstance(limit, str) and limit.isdecimal():
+                limit = int(limit)
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValueError('max_steps must be an integer >= 1')
+            req = RunRequest(prompt=_socket_prompt(msg), mode=msg.get('mode', 'build'),
+                             session_id=session_id, max_steps=limit)
+            sid, mode = await _resolve_run(req, create_named=True)
+        except (ValueError, HTTPException) as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            await websocket.send_json({'type': 'error', 'message': detail[:300]})
+            continue
+        await _start_turn(req, sid, mode)
 
 
 @app.websocket("/ws/{session_id}")
@@ -1190,59 +1256,11 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
 
     await manager.connect(websocket, session_id)
     logger.info(f"[Server] WebSocket connected: {session_id}")
-    # SHS Code FIX (registry blind spot): WS agent runs used the URL-supplied
-    # session id but nothing ever created the row — messages/tool_calls were
-    # orphaned and GET /sessions never showed the session. Ensure the row
-    # exists (stable id) before any run.
     try:
-        if await db.get_session(session_id) is None:
-            await db.create_session("websocket session", agent_name="shscode",
-                                    session_id=session_id)
-    except Exception as e:
-        logger.debug(f"[Server] WS session ensure failed: {e}")
-    try:
-        await websocket.send_text(json.dumps({
-            "type": "connected",
-            "session_id": session_id,
-            "message": "SHS Code WebSocket ready. Send {\"prompt\": \"...\"} to start.",
-        }))
-        while True:
-            data = await websocket.receive_text()
-            try:
-                msg = json.loads(data)
-            except json.JSONDecodeError:
-                await websocket.send_text(json.dumps({"type": "error", "message": "Invalid JSON"}))
-                continue
-
-            if msg.get("type") == "ping":
-                await websocket.send_text(json.dumps({"type": "pong"}))
-                continue
-
-            prompt = msg.get("prompt", "").strip()
-            if not prompt:
-                await websocket.send_text(json.dumps({"type": "error", "message": "No prompt provided"}))
-                continue
-
-            mode_str = msg.get("mode", "build")
-            mode = AgentMode.PLAN if mode_str == "plan" else AgentMode.BUILD
-
-            # v4.0.1: agent_start is emitted by StreamingSHSCode.run itself —
-            # the endpoint no longer duplicates it.
-
-            # SHS Code FIX: coerce max_steps — a JSON string ("30") crashed the step
-            # loop with TypeError ('<' not supported between str/int).
-            _ms = msg.get("max_steps")
-            try:
-                _ms = int(_ms) if _ms is not None else None
-            except (TypeError, ValueError):
-                _ms = None
-            streamer = StreamingSHSCode(session_id=session_id, mode=mode, max_steps=_ms)
-            try:
-                await streamer.run(prompt)
-            except Exception as e:
-                await websocket.send_text(json.dumps({"type": "error", "message": str(e)}))
-
+        await _socket_turns(websocket, session_id)
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect_one(websocket, session_id)
         logger.info(f"[Server] WebSocket disconnected: {session_id}")
 
@@ -1402,66 +1420,10 @@ async def chat_websocket_endpoint(websocket: WebSocket, session_id: str):
         canvas_chat_manager[session_id] = []
     canvas_chat_manager[session_id].append(websocket)
 
-    # ensure the session row exists (same fix as /ws)
-    try:
-        if await db.get_session(session_id) is None:
-            await db.create_session("chat session", agent_name="shscode",
-                                    session_id=session_id)
-    except Exception as e:
-        logger.debug(f"[Server] chat session ensure failed: {e}")
-
     logger.info("[Server] Chat WebSocket connected: %s", session_id)
 
     try:
-        await websocket.send_text(json.dumps({
-            "type": "connected",
-            "session_id": session_id,
-            "message": "SHS Code Chat ready. Send {\"type\": \"prompt\", \"prompt\": \"...\"} to start.",
-        }))
-        while True:
-            data = await websocket.receive_text()
-            try:
-                msg = json.loads(data)
-            except json.JSONDecodeError:
-                await websocket.send_text(json.dumps({"type": "error", "message": "Invalid JSON"}))
-                continue
-
-            msg_type = msg.get("type", "")
-
-            if msg_type == "ping":
-                await websocket.send_text(json.dumps({"type": "pong"}))
-                continue
-
-            # Prompt message — run the agent
-            prompt = msg.get("prompt", "").strip()
-            if not prompt and msg_type != "prompt":
-                # Unknown message type
-                await websocket.send_text(json.dumps({"type": "error", "message": f"Unknown type: {msg_type}"}))
-                continue
-
-            if not prompt:
-                await websocket.send_text(json.dumps({"type": "error", "message": "No prompt provided"}))
-                continue
-
-            mode_str = msg.get("mode", "build")
-            mode = AgentMode.PLAN if mode_str == "plan" else AgentMode.BUILD
-
-            # v4.0.1: agent_start is emitted by StreamingSHSCode.run itself —
-            # the endpoint no longer duplicates it.
-
-            # SHS Code FIX: coerce max_steps — a JSON string ("30") crashed the step
-            # loop with TypeError ('<' not supported between str/int).
-            _ms = msg.get("max_steps")
-            try:
-                _ms = int(_ms) if _ms is not None else None
-            except (TypeError, ValueError):
-                _ms = None
-            streamer = StreamingSHSCode(session_id=session_id, mode=mode, max_steps=_ms)
-            try:
-                await streamer.run(prompt)
-            except Exception as e:
-                await websocket.send_text(json.dumps({"type": "error", "message": str(e)}))
-
+        await _socket_turns(websocket, session_id)
     except WebSocketDisconnect:
         logger.info("[Server] Chat WebSocket disconnected: %s", session_id)
     finally:

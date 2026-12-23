@@ -352,13 +352,22 @@ class SessionDB:
             return
 
         def _log():
-            self._execute_query(lambda conn: (
-                conn.execute(
-                    "INSERT INTO messages (session_id, role, content, ts, kind) VALUES (?,?,?,?,?)",
-                    (session_id, role, content[:4096], time.time(), kind),
-                ),
-                conn.commit(),
-            )[-1])
+            def write(conn):
+                with conn:
+                    # think() logs before the loop decides whether the answer
+                    # is final. Promote that row without repeating the text.
+                    if role == 'assistant' and kind == 'final':
+                        updated = conn.execute(
+                            "UPDATE messages SET kind='final', content=? WHERE id=("
+                            "SELECT MAX(id) FROM messages WHERE session_id=?) "
+                            "AND role='assistant' AND kind='interim' AND TRIM(content)=?",
+                            (content, session_id, content.strip()))
+                        if updated.rowcount:
+                            return
+                    conn.execute(
+                        'INSERT INTO messages (session_id, role, content, ts, kind) VALUES (?,?,?,?,?)',
+                        (session_id, role, content, time.time(), kind))
+            self._execute_query(write)
 
         await _with_retry(_log)
 
