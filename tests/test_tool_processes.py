@@ -83,3 +83,68 @@ async def test_python_captures_subprocess_output(capfd):
 subprocess.run([sys.executable, '-c', 'print("nested")'], check=True)''')
     assert not result.error and result.output == 'nested'
     assert 'nested' not in capfd.readouterr().out
+
+
+@pytest.fixture
+async def shell():
+    if os.name != 'posix':
+        pytest.skip('POSIX shell commands')
+    tool = Bash()
+    try:
+        yield tool
+    finally:
+        await tool.cleanup()
+
+
+@pytest.mark.parametrize('command, status', [
+    ('printf sample', 0), ('printf sample; false', 1), ('printf sample; exit 27', 27),
+])
+async def test_shell_no_final_newline(shell, command, status):
+    result = await shell.execute(command, timeout=3)
+    if status:
+        assert result.error and f'code {status}' in result.error
+    else:
+        assert not result.error
+    assert result.output == 'sample'
+    assert (await shell.execute('echo next', timeout=3)).output == 'next'
+
+
+async def test_shell_literal_markers(shell):
+    text = '__SHS_EXIT__:17\n__MC_DONE_9742__\nlast'
+    result = await shell.execute(f'echo {shlex.quote(text)}', timeout=3)
+    assert not result.error and result.output == text
+    assert (await shell.execute('echo next', timeout=3)).output == 'next'
+
+
+async def test_shell_large_line(shell):
+    result = await shell.execute("printf '%090000d' 0", timeout=3)
+    assert not result.error
+    assert result.output == '0' * 90000
+
+
+async def test_shell_state_across_calls(shell, tmp_path):
+    path = tmp_path / "agent's workspace"
+    path.mkdir()
+    result = await shell.execute(f'cd {shlex.quote(str(path))} && export SHS_PROBE=hello', timeout=3)
+    assert not result.error
+    result = await shell.execute('pwd; echo "$SHS_PROBE"', timeout=3)
+    assert result.output == f'{path}\nhello'
+
+
+async def test_shell_stdin_is_separate_from_control(shell):
+    result = await shell.execute('cat; echo done', timeout=2)
+    assert not result.error and result.output == 'done'
+    result = await shell.execute("cat <<'TEXT'\nhello 'world'\nTEXT", timeout=2)
+    assert result.output == "hello 'world'"
+
+
+async def test_shell_unclosed_quote_returns_error(shell):
+    result = await shell.execute("echo 'missing quote", timeout=2)
+    assert result.error and 'Deadline' not in result.error
+    assert (await shell.execute('echo next', timeout=2)).output == 'next'
+
+
+async def test_shell_trace_keeps_diagnostics_without_control_text(shell):
+    result = await shell.execute('set -x; echo diagnostic >&2', timeout=2)
+    assert not result.error and 'diagnostic' in result.output
+    assert '__SHS_' not in result.output

@@ -22,10 +22,12 @@ Blocked (hard deny — OS-destroying only):
 import asyncio
 import atexit
 import re
+import shlex
 import shutil
 import sys
 import weakref
 from typing import Any, Optional
+from uuid import uuid4
 
 from app.logger import logger
 from app.schema import ToolResult
@@ -50,36 +52,49 @@ def _shell_cmd() -> list[str]:
     return [shutil.which('zsh') or 'sh']
 
 
-def _sentinel_cmd(sentinel: str) -> str:
-    if IS_WINDOWS:
-        return f'Write-Host "{sentinel}"'
-    return f"echo {sentinel}"
-
-
-def _exit_cmd() -> str:
-    if IS_WINDOWS:
-        return r'Write-Host "__SHS_EXIT__:$LASTEXITCODE"'
-    return 'echo "__SHS_EXIT__:$?"'
-
-
 def _wrap(command: str, sentinel: str) -> str:
     if IS_WINDOWS:
         return (
             f"{command}\n"
-            f"{_exit_cmd()}\n"
-            f"{_sentinel_cmd(sentinel)}\n"
+            f'if ($?) {{ Write-Host "{sentinel}0" }} '
+            f'elseif ($LASTEXITCODE) {{ Write-Host "{sentinel}$LASTEXITCODE" }} '
+            f'else {{ Write-Host "{sentinel}1" }}\n'
         )
-    # SHS Code FIX (heredoc hang): the old one-liner `(cmd); echo ...` broke
-    # ANY command containing a heredoc — `PY);` is not a valid heredoc
-    # terminator, so the shell never closed it, consumed the rest of stdin
-    # and the tool waited until its deadline. Newline-separated lines keep
-    # the subshell isolation (cd does not leak) AND keep heredoc/multiline
-    # terminators pure.
+    # Supply one complete script to the current shell, keeping cd/exports.
+    # Neither a reader like cat nor an unfinished quote can consume the next
+    # instruction. The final newline also keeps heredoc terminators intact.
+    script = shlex.quote(command + '\n')
+    # Keep stderr for the user's script, but hide tracing of the wrapper.
     return (
-        f"(\n{command}\n)\n"
-        f"{_exit_cmd()}\n"
-        f"{_sentinel_cmd(sentinel)}\n"
+        '{\n'
+        f'command eval {script} </dev/null 2>&1\n'
+        f'command printf "\\036{sentinel}%d\\n" "$?"\n'
+        '} 2>/dev/null\n'
     )
+
+
+async def _read_result(proc: asyncio.subprocess.Process, sentinel: str) -> tuple[str, int]:
+    assert proc.stdout is not None
+    # Include a record separator on POSIX so even `set -x` tracing the
+    # printf command cannot be mistaken for its output.
+    marker = (b'' if IS_WINDOWS else b'\x1e') + sentinel.encode()
+    data = bytearray()
+    while True:
+        try:
+            chunk = await proc.stdout.readuntil(marker)
+        except asyncio.LimitOverrunError as exc:
+            # Drain only bytes known not to be part of a split marker.
+            data.extend(await proc.stdout.readexactly(exc.consumed))
+        except asyncio.IncompleteReadError as exc:
+            # An explicit exit ends the session before it can print status.
+            data.extend(exc.partial)
+            status = await proc.wait()
+            break
+        else:
+            data.extend(chunk[:-len(marker)])
+            status = int(await proc.stdout.readline())
+            break
+    return data.decode(errors='replace').replace('\r\n', '\n').removesuffix('\n'), status
 
 
 # ---------------------------------------------------------------------------
@@ -206,45 +221,19 @@ class Bash(BaseTool):
             return await self._run(command, timeout)
 
     async def _run(self, command: str, timeout: Optional[int]) -> ToolResult:
-        sentinel = "__MC_DONE_9742__"
-        wrapped  = _wrap(command, sentinel).encode()
+        sentinel = f'__SHS_{uuid4().hex}__:'
+        wrapped = _wrap(command, sentinel).encode()
 
         try:
             proc = await self._ensure_process()
             assert proc.stdin is not None and proc.stdout is not None
 
-            proc.stdin.write(wrapped)
-            await proc.stdin.drain()
+            async with asyncio.timeout(timeout):
+                proc.stdin.write(wrapped)
+                await proc.stdin.drain()
+                output, exit_code = await _read_result(proc, sentinel)
 
-            lines: list[str] = []
-            exit_code: Optional[int] = None
-
-            async def _read() -> None:
-                nonlocal exit_code
-                while True:
-                    raw  = await proc.stdout.readline()
-                    # SHS Code FIX (EOF busy-loop): when the persistent shell
-                    # dies (agent killed it, OOM, crash), readline() returns
-                    # b"" forever and each await completes synchronously —
-                    # the loop never yields, starving the event loop (no
-                    # timeouts, no cancellation, frozen activity feed).
-                    if not raw:
-                        raise BrokenPipeError("shell EOF")
-                    line = raw.decode(errors="replace").rstrip("\r\n")
-                    if line.strip() == sentinel:
-                        break
-                    if line.startswith("__SHS_EXIT__:"):
-                        try:
-                            exit_code = int(line[len("__SHS_EXIT__:"):].strip())
-                        except ValueError:
-                            pass
-                        continue
-                    lines.append(line)
-
-            await asyncio.wait_for(_read(), timeout=timeout)
-            output = "\n".join(lines)
-
-            if exit_code is not None and exit_code != 0:
+            if exit_code != 0:
                 return ToolResult(
                     output=output or None,
                     error=(
