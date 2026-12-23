@@ -78,10 +78,13 @@ class MessagingGateway:
         if not task.cancelled() and task.exception() is not None:
             logger.error(f"[Gateway] {task.get_name()} stopped: {task.exception()}")
 
-    async def send(self, platform: str, channel_id: str, text: str) -> None:
+    async def send(self, platform: str, channel_id: str, text: str, *, service_url=None) -> None:
         for adapter in self._adapters:
             if adapter.platform_name == platform:
-                await adapter.send(channel_id, text)
+                if isinstance(adapter, TeamsAdapter) and service_url:
+                    await adapter.send(channel_id, text, service_url=service_url)
+                else:
+                    await adapter.send(channel_id, text)
                 return
         logger.warning(f"[Gateway] No adapter for platform: {platform}")
 
@@ -93,6 +96,7 @@ class MessagingGateway:
 
     async def _handle_turn(self, msg: IncomingMessage) -> None:
         logger.info(f"[Gateway] Message from {msg.platform}/{msg.user_id}: {msg.text[:80]}")
+        route = {'service_url': msg.service_url} if msg.service_url else {}
         try:
             if self._use_router and self._router:
                 registry = self._router._registry
@@ -104,16 +108,16 @@ class MessagingGateway:
             logger.error(f"[Gateway] Agent setup failed: {e}")
             await self.send(msg.platform, msg.channel_id,
                             "Error: Could not start the agent. Check the provider and "
-                            "agent configuration, then try again.")
+                            "agent configuration, then try again.", **route)
             return
         registry.begin_turn(agent)
         try:
             result = await agent.run(msg.text)
             # Each transport handles its own per-message limits.
-            await self.send(msg.platform, msg.channel_id, result)
+            await self.send(msg.platform, msg.channel_id, result, **route)
         except Exception as e:
             logger.error(f"[Gateway] Agent error: {e}")
-            await self.send(msg.platform, msg.channel_id, f"Error: {e}")
+            await self.send(msg.platform, msg.channel_id, f"Error: {e}", **route)
         finally:
             # SHS Code FIX (cached-agent lockout): BaseAgent.run raises
             # "Agent not idle" unless state == IDLE, and nothing reset it

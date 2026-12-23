@@ -268,18 +268,30 @@ async def test_channel_long_reply(platform, limit, monkeypatch):
 
     app = web.Application()
     app.router.add_post('/', post)
+    transactions = []
+    async def matrix_put(request):
+        assert request.match_info['room'] == '!room:local'
+        transactions.append(request.match_info['txn'])
+        return await post(request)
+    app.router.add_put('/_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}', matrix_put)
     async with TestServer(app) as server:
+        channel = 'channel'
+        if platform == 'matrix':
+            channel = '!room:local'
+            adapter._homeserver = str(server.make_url('/')).rstrip('/')
         real_post = aiohttp.ClientSession.post
         def local_post(session, url, *, json, **kwargs):
             return real_post(session, server.make_url('/'), json=json)
         monkeypatch.setattr(aiohttp.ClientSession, 'post', local_post)
         text = ('বাংলা 😃' * 1400) + ' end'
-        await adapter.send('channel', text)
+        await adapter.send(channel, text)
         assert ''.join(sent) == text
         assert all(0 < len(part) <= limit for part in sent)
+        if platform == 'matrix':
+            assert len(set(transactions)) == len(sent)
         sent.clear()
         status = 503
-        result = await adapter.send('channel', text)
+        result = await adapter.send(channel, text)
         assert len(sent) == 1
         if platform in ('teams', 'google_chat'):
             assert result == {'sent': False, 'status': 503}
@@ -410,3 +422,194 @@ async def test_partial_delivery_failure(platform, monkeypatch):
         result = await adapter.send('chat', 'x' * 9000)
     assert not result['sent']
     assert len(sent) == 2
+
+
+async def test_signal_receive_and_reply(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from app.messaging.signal import SignalAdapter
+
+    endpoints, sent = [], []
+    async def receive(request):
+        endpoints.append(request.path)
+        await adapter.disconnect()  # one poll
+        return web.json_response([
+            {'envelope': {'sourceNumber': '+123', 'dataMessage': {'message': 'hello'}}},
+            {'envelope': {'source': '+456', 'dataMessage': {'message': 'team', 'groupInfo': {'groupId': 'abc'}}}},
+        ])
+
+    async def reply(request):
+        sent.append(await request.json())
+        return web.json_response({}, status=201)
+
+    async def handle(msg):
+        await adapter.send(msg.channel_id, msg.text + '!')
+
+    app = web.Application()
+    app.router.add_get('/{path:.*}', receive)
+    app.router.add_post('/v2/send', reply)
+    async with TestServer(app) as server:
+        monkeypatch.setenv('SIGNAL_CLI_REST_URL', str(server.make_url('/')))
+        monkeypatch.setenv('SIGNAL_CLI_NUMBER', '+789')
+        adapter = SignalAdapter()
+        adapter._POLL_INTERVAL = 0
+        await asyncio.wait_for(adapter.start(handle), 3)
+    assert endpoints == ['/v1/receive/+789']
+    assert sent == [{'number': '+789', 'recipients': ['+123'], 'message': 'hello!'},
+                    {'number': '+789', 'recipients': ['group.YWJj'], 'message': 'team!'}]
+
+
+async def test_teams_interleaved_regions(monkeypatch):
+    from app.messaging.gateway import MessagingGateway
+    from unittest.mock import AsyncMock
+
+    gateway = MessagingGateway(False)
+    teams = next(a for a in gateway._adapters if a.platform_name == 'teams')
+    teams.token = 'local'
+    post = AsyncMock(return_value={'sent': True})
+    monkeypatch.setattr(teams, '_get_access_token', AsyncMock(return_value='local'))
+    monkeypatch.setattr(teams, '_post_chunks', post)
+    agent = AsyncMock()
+    agent.run.return_value = 'hello'
+    monkeypatch.setattr(gateway, '_get_or_create_agent', lambda key: agent)
+    messages = []
+    for region in ('amer', 'emea'):
+        messages.extend(await teams.handle_webhook_event({
+            'type': 'message', 'text': 'hi', 'conversation': {'id': region},
+            'from': {'id': 'a'}, 'serviceUrl': f'https://smba.trafficmanager.net/{region}/',
+        }))
+    for message in messages:
+        await gateway._default_handler(message)
+    assert [c.args[0] for c in post.await_args_list] == [
+        f'https://smba.trafficmanager.net/{r}/v3/conversations/{r}/activities'
+        for r in ('amer', 'emea')]
+
+
+async def test_whatsapp_text_batch(monkeypatch):
+    from app.messaging.whatsapp import WhatsAppAdapter
+    monkeypatch.setenv('WHATSAPP_ACCESS_TOKEN', 'local')
+    adapter = WhatsAppAdapter()
+    messages = await adapter.handle_webhook_event({'entry': [{'changes': [{'value': {
+        'messages': [{'from': 'user', 'type': 'image'}, {'from': 'user', 'text': {'body': ' '}},
+                     {'from': 'user', 'text': {'body': 'hello'}}]}}]}]})
+    assert [m.text for m in messages] == ['hello']
+    assert not adapter.is_configured()  # no phone id to send from
+
+
+async def test_inbox_plain_text_and_seen_flags(monkeypatch):
+    import imaplib
+    from email.message import EmailMessage
+    from unittest.mock import Mock
+    from app.messaging.email import EmailAdapter
+
+    text = 'x' * 10005 + ' if a < b and b > c বাংলা'
+    message = EmailMessage()
+    message['From'] = 'writer@example.org'
+    message.set_content(text)
+    message.add_alternative('<p>ignored</p>', subtype='html')
+    inbox = Mock()
+    inbox.search.return_value = ('OK', [b'1 2'])
+    inbox.fetch.side_effect = [('NO', []), ('OK', [(b'2', message.as_bytes())])]
+    monkeypatch.setattr(imaplib, 'IMAP4_SSL', lambda *args: inbox)
+    received = []
+
+    async def handle(msg):
+        received.append(msg.text.rstrip())
+
+    count = await asyncio.to_thread(EmailAdapter()._poll_inbox, handle, asyncio.get_running_loop())
+    await asyncio.sleep(0)
+    assert count == 1 and received == [text]
+    assert inbox.store.call_args.args[0] == b'2'
+
+
+async def test_matrix_poll_filters_own_events(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from app.messaging.matrix import MatrixAdapter
+    received = []
+
+    async def whoami(request):
+        return web.json_response({'user_id': '@bot:local'})
+
+    async def sync(request):
+        if request.query.get('timeout') == '0':
+            return web.json_response({'next_batch': 'initial'})
+        await adapter.disconnect()
+        events = [{'type': 'm.room.message', 'sender': '@' + sender + ':local', 'content': {'body': text}}
+                  for sender, text in [('bot', 'my answer'), ('alice', 'hello'), ('alice', '')]]
+        return web.json_response({'next_batch': 'next', 'rooms': {'join': {
+            '!room:local': {'timeline': {'events': events}}}}})
+
+    async def handle(message):
+        received.append(message.text)
+
+    app = web.Application()
+    app.router.add_get('/_matrix/client/v3/account/whoami', whoami)
+    app.router.add_get('/_matrix/client/v3/sync', sync)
+    async with TestServer(app) as server:
+        monkeypatch.setenv('MATRIX_ACCESS_TOKEN', 'local')
+        monkeypatch.delenv('MATRIX_USER_ID', raising=False)
+        monkeypatch.setenv('MATRIX_HOMESERVER', str(server.make_url('/')))
+        adapter = MatrixAdapter()
+        await adapter.connect()
+        await asyncio.wait_for(adapter.start(handle), timeout=3)
+    assert received == ['hello'] and adapter._next_batch == 'next'
+
+
+def test_whatsapp_setup_and_webhook_path(monkeypatch):
+    from app.messaging.whatsapp import WhatsAppAdapter
+    from app.server.main import app
+    from pathlib import Path
+    monkeypatch.setenv('WHATSAPP_ACCESS_TOKEN', 'local')
+    assert not WhatsAppAdapter().is_configured()
+    monkeypatch.setenv('WHATSAPP_BUSINESS_PHONE_ID', '123')
+    assert WhatsAppAdapter().is_configured()
+    docs = Path(__file__).resolve().parents[1] / 'docs'
+    path = next(p for p, route in app.openapi()['paths'].items() if p.endswith('/webhooks/whatsapp') and 'post' in route)
+    for doc in [docs / 'features/whatsapp.md', docs / 'FEATURES.md']:
+        assert 'POST ' + path in doc.read_text()
+
+
+async def test_whatsapp_webhook_to_graph(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    from urllib.parse import urlsplit
+    from unittest.mock import AsyncMock
+    from app.messaging.gateway import MessagingGateway
+
+    sent = []
+
+    async def graph(request):
+        sent.append((request.path, await request.json()))
+        return web.json_response({'messages': [{'id': 'abc'}]})
+
+    app = web.Application()
+    app.router.add_post('/{path:.*}', graph)
+    monkeypatch.setenv('WHATSAPP_ACCESS_TOKEN', 'local')
+    monkeypatch.setenv('WHATSAPP_BUSINESS_PHONE_ID', '123')
+    gateway = MessagingGateway(use_router=False)
+    adapter = next(a for a in gateway._adapters if a.platform_name == 'whatsapp')
+    agent = AsyncMock()
+    agent.run.return_value = 'hello back'
+    monkeypatch.setattr(gateway, '_get_or_create_agent', lambda key: agent)
+    async with TestServer(app) as server:
+        api = urlsplit(adapter._API_BASE)
+        assert api.hostname == 'graph.facebook.com'
+        adapter._API_BASE = str(server.make_url(api.path))
+        messages = await adapter.handle_webhook_event({'entry': [{'changes': [{'value': {
+            'messages': [{'from': '456', 'text': {'body': 'hello'}}]}}]}]})
+        await gateway._default_handler(messages[0])
+    assert sent == [('/v24.0/123/messages', {'messaging_product': 'whatsapp', 'to': '456',
+                                            'type': 'text', 'text': {'body': 'hello back'}})]
+
+
+async def test_plain_email_fits_smtp_lines(monkeypatch):
+    from app.messaging.email import EmailAdapter
+    adapter = EmailAdapter()
+    adapter.token = 'bot@example.org'
+    sent = []
+    monkeypatch.setattr(adapter, '_smtp_send', sent.append)
+    text = 'a' * 12000
+    await adapter.send('recipient@example.org', text)
+    assert max(map(len, sent[0].as_bytes().splitlines())) <= 998
+    assert sent[0].get_payload(decode=True).decode() == text

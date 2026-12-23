@@ -18,7 +18,7 @@ class WhatsAppAdapter(BaseMessagingAdapter):
     """
 
     platform_name = "whatsapp"
-    _API_BASE = "https://graph.facebook.com/v18.0"
+    _API_BASE = "https://graph.facebook.com/v24.0"
 
     def __init__(self) -> None:
         self._phone_id = os.getenv("WHATSAPP_BUSINESS_PHONE_ID", "")
@@ -26,9 +26,12 @@ class WhatsAppAdapter(BaseMessagingAdapter):
         super().__init__(token=token)
         self._verify_token = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "shscode_verify")
 
+    def is_configured(self) -> bool:
+        return bool(self.token and self._phone_id)
+
     async def connect(self) -> None:
         if not self.is_configured():
-            logger.info("[WhatsApp] Not configured (WHATSAPP_ACCESS_TOKEN not set)")
+            logger.info("[WhatsApp] Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_BUSINESS_PHONE_ID")
             return
         logger.info(f"[WhatsApp] Connecting (phone_id={self._phone_id})...")
 
@@ -36,10 +39,7 @@ class WhatsAppAdapter(BaseMessagingAdapter):
         if not self.is_configured():
             logger.info("[WhatsApp] Stub mode — not configured")
             return
-        logger.info("[WhatsApp] Webhook listener ready (webhook path: /webhooks/whatsapp)")
-        # WhatsApp uses webhooks for inbound messages — the HTTP server in
-        # app/server/main.py should route GET/POST /webhooks/whatsapp here.
-        # In polling fallback mode we do nothing; messages arrive via webhook.
+        logger.info("[WhatsApp] Webhook path: /messaging/webhooks/whatsapp")
 
     async def send(self, channel_id: str, text: str) -> None:
         if not self.is_configured():
@@ -67,7 +67,7 @@ class WhatsAppAdapter(BaseMessagingAdapter):
     # ------------------------------------------------------------------
 
     async def verify_webhook(self, mode: str, token: str, challenge: str) -> str | None:
-        """Verify webhook subscription (GET /webhooks/whatsapp).
+        """Verify webhook subscription (GET /messaging/webhooks/whatsapp).
 
         Returns the challenge string on success, or *None* on failure.
         """
@@ -85,13 +85,15 @@ class WhatsAppAdapter(BaseMessagingAdapter):
                 for change in entry.get("changes", []):
                     value = change.get("value", {})
                     for msg_obj in value.get("messages", []):
-                        contacts = value.get("contacts", [])
-                        sender_name = contacts[0]["wa_id"] if contacts else "unknown"
+                        sender = msg_obj.get('from')
+                        text = (msg_obj.get('text') or {}).get('body')
+                        if not sender or not isinstance(text, str) or not text.strip():
+                            continue
                         msg = IncomingMessage(
                             platform="whatsapp",
-                            user_id=msg_obj.get("from", sender_name),
-                            channel_id=msg_obj.get("from", ""),
-                            text=msg_obj.get("text", {}).get("body", ""),
+                            user_id=sender,
+                            channel_id=sender,
+                            text=text,
                             message_id=msg_obj.get("id"),
                         )
                         messages.append(msg)

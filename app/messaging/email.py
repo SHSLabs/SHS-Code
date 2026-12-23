@@ -101,7 +101,7 @@ class EmailAdapter(BaseMessagingAdapter):
         from email.utils import parseaddr
 
         conn = imaplib.IMAP4_SSL(self._imap_host, self._imap_port)
-        processed = 0
+        processed = []
         try:
             conn.login(self.token, self._password)
             conn.select("INBOX")
@@ -110,13 +110,14 @@ class EmailAdapter(BaseMessagingAdapter):
                 return 0
             ids = (data[0] or b"").split()
             for num in ids[:20]:  # cap per poll
-                typ, msg_data = conn.fetch(num, "(RFC822)")
+                typ, msg_data = conn.fetch(num, "(BODY.PEEK[])")
                 if typ != "OK" or not msg_data or not msg_data[0]:
                     continue
                 raw = msg_data[0][1]
                 msg = message_from_bytes(raw)
                 # extract the first text part
                 body = ""
+                body_type = msg.get_content_type()
                 if msg.is_multipart():
                     for part in msg.walk():
                         ctype = part.get_content_type()
@@ -124,6 +125,7 @@ class EmailAdapter(BaseMessagingAdapter):
                            not part.get_filename():
                             payload = part.get_payload(decode=True)
                             if payload:
+                                body_type = ctype
                                 body = payload.decode(
                                     part.get_content_charset() or "utf-8",
                                     errors="replace")
@@ -139,8 +141,7 @@ class EmailAdapter(BaseMessagingAdapter):
                     continue
                 sender_addr = parseaddr(msg.get("From", ""))[1]
                 # strip HTML tags for the agent when only html exists
-                if "<" in body and ">" in body and "text/plain" not in \
-                        str(msg.get_content_type()):
+                if body_type == 'text/html':
                     import re
                     body = re.sub(r"<[^>]+>", " ", body)
                     body = re.sub(r"\s+", " ", body).strip()
@@ -148,21 +149,21 @@ class EmailAdapter(BaseMessagingAdapter):
                     platform="email",
                     user_id=sender_addr,
                     channel_id=sender_addr,   # reply to the sender
-                    text=body[:10000],
+                    text=body,
                     message_id=msg.get("Message-ID", ""),
                 )
                 # dispatch on the event loop (we're in a thread)
                 asyncio.run_coroutine_threadsafe(on_message(incoming), loop)
-                processed += 1
+                processed.append(num)
             # mark processed messages as seen
-            if ids:
-                conn.store(b",".join(ids[:20]), "+FLAGS", "(\\Seen)")
+            if processed:
+                conn.store(b",".join(processed), "+FLAGS", "(\\Seen)")
         finally:
             try:
                 conn.logout()
             except Exception:
                 pass
-        return processed
+        return len(processed)
 
     async def send(self, channel_id: str, text: str) -> dict:
         """Send an email. ``channel_id`` should be the recipient address."""
@@ -172,7 +173,7 @@ class EmailAdapter(BaseMessagingAdapter):
         try:
             from email.mime.text import MIMEText
 
-            msg = MIMEText(text)
+            msg = MIMEText(text, _charset='utf-8')
             msg["Subject"] = "SHS Code Response"
             msg["From"] = self.token
             msg["To"] = channel_id

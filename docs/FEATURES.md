@@ -36,9 +36,9 @@ SHS Code v5.0 introduces **14 new features** spanning voice interaction, messagi
 | `WHATSAPP_BUSINESS_PHONE_ID` | Phone number ID of the business account |
 | `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Token for webhook verification (default: `shscode_verify`) |
 
-**Usage:** Configure env vars, then the adapter auto-starts with the MessagingGateway. Webhook URL: `POST /webhooks/whatsapp`.
+**Usage:** Configure env vars, then the adapter auto-starts with the MessagingGateway. Webhook URL: `POST /messaging/webhooks/whatsapp`.
 
-**Architecture:** Uses webhook-driven inbound messaging (no polling) via the Facebook Graph API v18.0.
+**Architecture:** Uses webhook-driven inbound messaging (no polling) via the Facebook Graph API v24.0.
 
 ---
 

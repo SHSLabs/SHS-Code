@@ -119,21 +119,19 @@ class TeamsAdapter(BaseMessagingAdapter):
                 return messages
             conv = payload.get("conversation") or {}
             sender = payload.get("from") or {}
-            service_url = payload.get("serviceUrl", _DEFAULT_SERVICE_URL)
-            # remember the serviceUrl so replies go to the right region
-            self._service_url = service_url
             messages.append(IncomingMessage(
                 platform="teams",
                 user_id=str(sender.get("id", sender.get("name", ""))),
                 channel_id=str(conv.get("id", "")),
                 text=text,
+                service_url=payload.get('serviceUrl') or _DEFAULT_SERVICE_URL,
                 message_id=str(payload.get("id", "")),
             ))
         except Exception as e:
             logger.error(f"[Teams] Webhook parse error: {e}")
         return messages
 
-    async def send(self, channel_id: str, text: str) -> dict:
+    async def send(self, channel_id: str, text: str, *, service_url: str = _DEFAULT_SERVICE_URL) -> dict:
         """Send a message activity to a conversation."""
         if not self.is_configured():
             logger.info(f"[Teams:stub] Would send to {channel_id}: {text[:80]}")
@@ -142,7 +140,6 @@ class TeamsAdapter(BaseMessagingAdapter):
         if not token:
             return {"sent": False, "reason": "no_token"}
         try:
-            service_url = getattr(self, "_service_url", _DEFAULT_SERVICE_URL)
             url = (f"{service_url.rstrip('/')}/v3/conversations/"
                    f"{channel_id}/activities")
             headers = {"Authorization": f"Bearer {token}",

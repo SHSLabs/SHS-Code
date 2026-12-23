@@ -783,7 +783,7 @@ class TestEmailImap:
                 return ("OK", [b"1"])
 
             def fetch(self, num, spec):
-                assert spec == "(RFC822)"
+                assert spec == "(BODY.PEEK[])"
                 return ("OK", [(b"1 (RFC822 {99}", raw), b")"])
 
             def store(self, ids, flags, value):

@@ -1,11 +1,12 @@
 from __future__ import annotations
 """Matrix adapter — functional if MATRIX_HOMESERVER + MATRIX_ACCESS_TOKEN are set, stub otherwise.
 
-When the matrix-nio library is available it provides full async Matrix support;
-otherwise this adapter falls back to a basic REST-only implementation.
+Uses the Matrix Client-Server REST API for sync and message events.
 """
 import os
 import asyncio
+from urllib.parse import quote
+from uuid import uuid4
 import aiohttp
 from app.messaging.base import BaseMessagingAdapter, IncomingMessage
 from app.logger import logger
@@ -31,6 +32,9 @@ class MatrixAdapter(BaseMessagingAdapter):
         self._user_id = user_id
         self._next_batch: str = ""
 
+    def is_configured(self) -> bool:
+        return bool(self.token and self._homeserver)
+
     async def connect(self) -> None:
         if not self.is_configured():
             logger.info("[Matrix] Not configured (MATRIX_HOMESERVER / MATRIX_ACCESS_TOKEN not set)")
@@ -39,6 +43,11 @@ class MatrixAdapter(BaseMessagingAdapter):
         try:
             async with aiohttp.ClientSession() as session:
                 headers = {"Authorization": f"Bearer {self.token}"}
+                if not self._user_id:
+                    async with session.get(f"{self._homeserver}/_matrix/client/v3/account/whoami",
+                                           headers=headers) as resp:
+                        resp.raise_for_status()
+                        self._user_id = (await resp.json())['user_id']
                 async with session.get(
                     f"{self._homeserver}/_matrix/client/v3/sync",
                     headers=headers,
@@ -57,6 +66,11 @@ class MatrixAdapter(BaseMessagingAdapter):
         if not self.is_configured():
             logger.info("[Matrix] Stub mode — not configured")
             return
+        if not self._user_id:
+            await self.connect()
+            if not self._user_id:
+                logger.error('[Matrix] Cannot identify this account. Check MATRIX_USER_ID and the access token.')
+                return
         logger.info("[Matrix] Starting long-poll sync loop")
         self._running = True
 
@@ -88,6 +102,8 @@ class MatrixAdapter(BaseMessagingAdapter):
                                     and event.get("sender") != self._user_id
                                 ):
                                     msg_body = event.get("content", {}).get("body", "")
+                                    if not isinstance(msg_body, str) or not msg_body.strip():
+                                        continue
                                     sender = event.get("sender", "")
                                     msg = IncomingMessage(
                                         platform="matrix",
@@ -106,14 +122,19 @@ class MatrixAdapter(BaseMessagingAdapter):
             logger.info(f"[Matrix:stub] Would send to {channel_id}: {text[:80]}")
             return
         try:
-            url = f"{self._homeserver}/_matrix/client/v3/rooms/{channel_id}/send/m.room.message"
+            room = quote(channel_id, safe='')
+            url = f"{self._homeserver}/_matrix/client/v3/rooms/{room}/send/m.room.message"
             headers = {
                 "Authorization": f"Bearer {self.token}",
                 "Content-Type": "application/json",
             }
-            await self._post_chunks(url, text, 4000, lambda part: {
-                'msgtype': 'm.text', 'body': part,
-            }, headers=headers)
+            async with aiohttp.ClientSession() as session:
+                for start in range(0, len(text), 4000):
+                    body = {'msgtype': 'm.text', 'body': text[start:start + 4000]}
+                    async with session.put(f'{url}/{uuid4().hex}', json=body, headers=headers) as resp:
+                        if resp.status != 200:
+                            logger.warning(f'[Matrix] Send failed: HTTP {resp.status}')
+                            return
         except Exception as e:
             logger.warning(f"[Matrix] Send failed: {e}")
 

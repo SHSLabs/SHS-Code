@@ -1,10 +1,10 @@
 from __future__ import annotations
 """Signal adapter — functional if SIGNAL_CLI_REST_URL is reachable, stub otherwise.
 
-Uses signal-cli's REST API for sending/receiving messages.  signal-cli must be
-running separately with ``signal-cli --config /path/to/config rest``.
+Uses signal-cli-rest-api in normal or native (HTTP polling) mode.
 """
 import os
+import base64
 import asyncio
 import aiohttp
 from app.messaging.base import BaseMessagingAdapter, IncomingMessage
@@ -54,34 +54,34 @@ class SignalAdapter(BaseMessagingAdapter):
         async with aiohttp.ClientSession() as session:
             while self._running:
                 try:
-                    async with session.get(f"{self._rest_url}/v1/receive") as resp:
+                    async with session.get(f"{self._rest_url}/v1/receive/{self._number}") as resp:
                         if resp.status != 200:
                             logger.error(f"[Signal] Receive error {resp.status}")
                             await asyncio.sleep(self._POLL_INTERVAL)
                             continue
 
                         data = await resp.json()
-                        for envelope in data if isinstance(data, list) else []:
-                            source = envelope.get("source", "")
+                        for item in data if isinstance(data, list) else []:
+                            envelope = item.get('envelope') or item
+                            source = envelope.get('sourceNumber') or envelope.get('source')
                             envelope_type = envelope.get("type", "")
-                            if envelope_type == "UNDELIVERABLE":
+                            if not source or source == self._number or envelope_type == "UNDELIVERABLE":
                                 continue
-                            msg_data = envelope.get("dataMessage", {})
+                            msg_data = envelope.get("dataMessage") or {}
                             text = msg_data.get("message", "")
                             if not text:
                                 continue
-                            group_info = msg_data.get("groupInfo")
-                            channel_id = (
-                                group_info.get("groupId", source)
-                                if group_info
-                                else source
-                            )
+                            group = (msg_data.get('groupInfo') or {}).get('groupId')
+                            channel_id = group or source
+                            if group and not group.startswith('group.'):
+                                # REST recipients use the encoded signal-cli group ID.
+                                channel_id = 'group.' + base64.b64encode(group.encode()).decode()
                             msg = IncomingMessage(
                                 platform="signal",
                                 user_id=source,
                                 channel_id=channel_id,
                                 text=text,
-                                message_id=envelope.get("sourceNumber", ""),
+                                message_id=str(envelope.get('timestamp', '')),
                             )
                             await on_message(msg)
                 except Exception as e:
@@ -95,7 +95,7 @@ class SignalAdapter(BaseMessagingAdapter):
             logger.info(f"[Signal:stub] Would send to {channel_id}: {text[:80]}")
             return
         try:
-            url = f"{self._rest_url}/v1/send"
+            url = f"{self._rest_url}/v2/send"
             await self._post_chunks(url, text, 2000, lambda part: {
                 'number': self.token, 'recipients': [channel_id], 'message': part,
             }, success=(201,))

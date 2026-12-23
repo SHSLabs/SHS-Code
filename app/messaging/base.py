@@ -14,6 +14,7 @@ class IncomingMessage:
     channel_id: str
     text: str
     message_id: Optional[str] = None
+    service_url: Optional[str] = None  # Teams activity reply region
 
     @property
     def session_key(self) -> str:
