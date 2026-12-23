@@ -18,6 +18,18 @@ from base import ANDROID, ASSETS, CACHE, NATIVE, PAYLOAD, ROOT, base, fetch
 REPO = ANDROID.parent
 HERE = ANDROID / 'runtime'
 SITE = ROOT / 'usr/local/lib/python3.12/site-packages'
+# A locally rebuilt guest can have different bytes even at the same version.
+HOSTED_RUNTIMES = {
+    'a8e347b4dbeb27212288c9ea16dcb33b2f2ca807609ca96148fcd88a9db7a5e0':
+        'https://github.com/SHSLabs/SHS-Code/releases/download/v4.4.0-android/linux.shs',
+}
+
+
+def runtime_url(sha256):
+    url = os.getenv('SHS_ANDROID_RUNTIME_URL', '').rstrip('/')
+    if not url:
+        return HOSTED_RUNTIMES.get(sha256, '')
+    return url if url.endswith('/linux.shs') else url + '/linux.shs'
 
 
 def dependencies():
@@ -133,10 +145,7 @@ def core():
             metadata[path.name] = {'sha256': hashlib.file_digest(f, 'sha256').hexdigest(),
                                    'size': path.stat().st_size, 'bytes': sum(i.file_size for i in z.infolist()),
                                    'entries': len(z.infolist())}
-    base_url = os.getenv('SHS_ANDROID_RUNTIME_URL', '').rstrip('/')
-    metadata['linux.shs']['url'] = (
-        base_url if base_url.endswith('/linux.shs') else base_url + '/linux.shs' if base_url else ''
-    )
+    metadata['linux.shs']['url'] = runtime_url(metadata['linux.shs']['sha256'])
     (ASSETS / 'runtime.json').write_text(json.dumps(metadata, indent=2))
 
 

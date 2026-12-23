@@ -37,7 +37,9 @@ class RuntimeTest {
         var progress = 0f
         try {
             runBlocking {
-                installPayload(base, manifest, "http://127.0.0.1:${server.address.port}/linux.shs", null,
+                // First setup leaves the URL field blank and uses the APK's manifest.
+                manifest.getJSONObject("linux.shs").put("url", "http://127.0.0.1:${server.address.port}/linux.shs")
+                installPayload(base, manifest, "", null,
                     { File(dir, "core.shs").inputStream() }, link) { _, fraction ->
                     assertTrue(fraction >= progress)
                     progress = fraction

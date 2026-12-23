@@ -28,6 +28,19 @@ def test_shell_format_and_redaction():
     assert hidden['text'] == '😄界[redacted]' and 'styles' not in hidden
 
 
+def test_runtime_download_url(monkeypatch):
+    from pack import runtime_url
+
+    published = 'a8e347b4dbeb27212288c9ea16dcb33b2f2ca807609ca96148fcd88a9db7a5e0'
+    local = '0' * 64
+    monkeypatch.setenv('SHS_ANDROID_RUNTIME_URL', '')  # Gradle without an override
+    assert runtime_url(published) == 'https://github.com/SHSLabs/SHS-Code/releases/download/v4.4.0-android/linux.shs'
+    assert runtime_url(local) == ''
+    for url in ('https://mirror.example/path/', 'https://mirror.example/path/linux.shs'):
+        monkeypatch.setenv('SHS_ANDROID_RUNTIME_URL', url)
+        assert runtime_url(published) == runtime_url(local) == 'https://mirror.example/path/linux.shs'
+
+
 def test_runtime_mirror(tmp_path):
     from threading import Thread
     from urllib.error import HTTPError
