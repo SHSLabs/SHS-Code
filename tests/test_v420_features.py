@@ -241,7 +241,7 @@ GUI_HTML = _GUI.read_text(encoding="utf-8")
 
 
 class TestGuiDiffViewerStatic:
-    @pytest.fixture(scope="class")
+    @pytest.fixture
     def gui(self):
         return GUI_HTML
 

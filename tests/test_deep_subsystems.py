@@ -46,6 +46,16 @@ def _restore_llm_config():
 # §12.4 TOOL SYSTEM — every wired tool: registration, schema, real execution
 # ═════════════════════════════════════════════════════════════════════════════
 
+@pytest.fixture
+async def bash():
+    from app.tool.bash import Bash
+    tool = Bash()
+    try:
+        yield tool
+    finally:
+        await tool.cleanup()
+
+
 class TestToolSystem:
     def _agent_tools(self):
         from app.agent.shscode import SHSCode
@@ -69,33 +79,27 @@ class TestToolSystem:
             assert "properties" in schema, f"{t.name}: schema has no properties"
 
     @pytest.mark.asyncio
-    async def test_bash_real_execution_with_exit_code_and_output(self, tmp_path):
-        from app.tool.bash import Bash
-        tool = Bash()
-        res = await tool.execute(f"cd {tmp_path} && echo hello-stdout && echo hello-stderr 1>&2")
+    async def test_bash_real_execution_with_exit_code_and_output(self, tmp_path, bash):
+        res = await bash.execute(f"cd {tmp_path} && echo hello-stdout && echo hello-stderr 1>&2")
         out = (res.output or "") + (res.error or "")
         assert "hello-stdout" in out
         assert "hello-stderr" in out
 
     @pytest.mark.asyncio
-    async def test_bash_failure_is_reported_not_hidden(self, tmp_path):
-        from app.tool.bash import Bash
-        tool = Bash()
+    async def test_bash_failure_is_reported_not_hidden(self, tmp_path, bash):
         script = tmp_path / "fail.sh"
         script.write_text("#!/bin/sh\necho about-to-fail >&2\nexit 3\n")
         script.chmod(0o755)
-        res = await tool.execute(str(script))
+        res = await bash.execute(str(script))
         combined = (res.output or "") + (res.error or "")
         assert "about-to-fail" in combined
         assert "exit 3" in combined or "code 3" in combined or res.error, \
             "non-zero exit must surface in the result"
 
     @pytest.mark.asyncio
-    async def test_bash_timeout_terminates_process(self):
-        from app.tool.bash import Bash
-        tool = Bash()
+    async def test_bash_timeout_terminates_process(self, bash):
         t0 = time.monotonic()
-        res = await tool.execute("sleep 30", timeout=2)
+        res = await bash.execute("sleep 30", timeout=2)
         elapsed = time.monotonic() - t0
         assert elapsed < 10, f"timeout did not terminate (took {elapsed:.1f}s)"
         assert res.error, "timed-out command must report an error"
@@ -164,12 +168,10 @@ class TestFilesystemDeep:
         assert res.error, "missing old_str must be an error, not silent success"
 
     @pytest.mark.asyncio
-    async def test_multi_file_coding_workflow(self, tmp_path):
+    async def test_multi_file_coding_workflow(self, tmp_path, bash):
         """inspect -> modify -> run -> verify (§12.5 + §12.6 combined)."""
         from app.tool.str_replace_editor import StrReplaceEditor
-        from app.tool.python_execute import PythonExecute
-        from app.tool.bash import Bash
-        editor, py, bash = StrReplaceEditor(), PythonExecute(), Bash()
+        editor = StrReplaceEditor()
 
         # create a small buggy module + its consumer
         (tmp_path / "lib.py").write_text("def double(x):\n    return x * 3\n")

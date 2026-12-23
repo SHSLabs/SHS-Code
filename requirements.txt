@@ -35,5 +35,5 @@ prompt_toolkit>=3.0
 
 # ── Dev / test ────────────────────────────────────────────────────────────────
 pytest>=8
-pytest-asyncio>=0.23
+pytest-asyncio>=0.24
 pytest-xdist>=3.5

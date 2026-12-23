@@ -53,7 +53,7 @@ server = ["uvicorn[standard]>=0.30"]
 cli = ["rich>=13.0", "prompt_toolkit>=3.0"]
 
 # Tests
-test = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-xdist>=3.5"]
+test = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-xdist>=3.5"]
 
 # Scheduler
 cron = ["croniter>=2.0"]
@@ -142,6 +142,7 @@ app = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-n 4 --tb=short -q"
 
