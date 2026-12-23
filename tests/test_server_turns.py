@@ -107,3 +107,11 @@ def test_workspace_memory_view(client, tmp_path, monkeypatch):
     monkeypatch.setenv('SHSCODE_WORKSPACE', str(tmp_path / 'switched'))
     asyncio.run(MemoryTool().execute('write_memory', 'task number 819'))
     assert client.get('/memory').json()['memory_md']['content'] == 'task number 819'
+
+
+def test_requested_multi_role(client):
+    result = client.post('/multi-agent', json={'goal': 'Hi', 'roles': ['qa']}).json()['result']
+    assert '✗ QA ' in result and '✓ Engineer ' not in result
+    assert 'ERROR' in result and 'too short' in result
+    for roles in [['missing'], ['qa', 'qa'], []]:
+        assert client.post('/multi-agent', json={'goal': 'Hi', 'roles': roles}).is_client_error

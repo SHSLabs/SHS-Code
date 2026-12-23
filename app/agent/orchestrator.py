@@ -140,8 +140,13 @@ class MultiAgentOrchestrator:
         on_stage_error:      Optional[Callable[..., object]]       = None,
     ) -> None:
         self.mode      = mode
-        self.pipeline  = pipeline or _DEFAULT_PIPELINE
-        self.deps      = deps     or _DEFAULT_DEPS
+        self._explicit_pipeline = pipeline is not None
+        self.pipeline = list(_DEFAULT_PIPELINE if pipeline is None else pipeline)
+        if not self.pipeline or len(set(self.pipeline)) != len(self.pipeline):
+            raise OrchestratorError('Select at least one role and list each role only once.')
+        graph = _DEFAULT_DEPS if deps is None else deps
+        self.deps = {role: [dep for dep in graph.get(role, []) if dep in self.pipeline]
+                     for role in self.pipeline}
         self.timeout   = timeout
         self.bus       = RoleMessageBus()
         self.db        = SessionDB()
@@ -161,20 +166,23 @@ class MultiAgentOrchestrator:
         pipeline_id = str(uuid.uuid4())[:8]
 
         # v3.0 triage: match pipeline weight to workload size.
-        tier = _triage(goal)
+        tier = 'complex' if self._explicit_pipeline else _triage(goal)
         if tier == "simple":
             return await self._run_single_agent(
                 pipeline_id, goal, note="triage=simple (direct answer)",
                 session_id=session_id)
         if tier == "small":
             return await self._run_single_agent(
-                pipeline_id, goal, note="triage=small (engineer direct)")
+                pipeline_id, goal, note="triage=small (engineer direct)", session_id=session_id)
 
         logger.info(
             f"[Orchestrator:{pipeline_id}] ▶ Multi-agent run "
             f"| mode={self.mode.value} | triage=complex | goal={goal[:80]}"
         )
 
+        # Subscribe every stage before starting any publishers. Validate roles
+        # before allocating a session or launching dependent tasks.
+        roles = {name: self._build_role(name) for name in self.pipeline}
         # v3.1 FIX (--session was discarded on the complex path): only the
         # simple/small fast paths honored an injected session id — complex
         # goals could never continue a conversation.
@@ -198,6 +206,7 @@ class MultiAgentOrchestrator:
 
         pipeline_result = PipelineResult(pipeline_id=pipeline_id, goal=goal)
         results: dict[str, str] = {}
+        failed = set()
         t_pipeline = time.monotonic()
 
         async def _run_stages() -> None:
@@ -211,7 +220,7 @@ class MultiAgentOrchestrator:
                 # handoff (PM→architect→engineer→qa) was silently DROPPED
                 # and roles only ever saw the truncated prompt text.
                 # Subscribe FIRST, then wait.
-                role = self._build_role(role_name)
+                role = roles[role_name]
                 deps = self.deps.get(role_name, [])
                 for dep in deps:
                     if dep in events:
@@ -221,14 +230,15 @@ class MultiAgentOrchestrator:
                 # downstream as if it were output (QA used to 'validate'
                 # the Engineer's error message, burning requests until the
                 # global timeout). Skip downstream stages of a failed dep.
-                failed_deps = [d for d in deps
-                               if d in results and str(results[d]).startswith("ERROR:")]
+                failed_deps = [d for d in deps if d in failed]
                 if failed_deps:
                     skip_msg = (f"SKIPPED: upstream stage(s) {', '.join(failed_deps)} "
                                 f"failed; no valid input to process.")
                     logger.warning(
                         f"[Orchestrator:{pipeline_id}] {role_name} — {skip_msg}")
                     results[role_name] = skip_msg
+                    failed.add(role_name)
+                    events[role_name].set()
                     pipeline_result.stages.append(PipelineStageResult(
                         role_name=role_name, status="skipped",
                         output=skip_msg, duration_s=0.0))
@@ -243,6 +253,8 @@ class MultiAgentOrchestrator:
 
                 try:
                     output = await role.run(role_input)
+                    if not output or output.startswith(('ERROR:', 'Agent error:')):
+                        raise RuntimeError(output or 'Role returned no output')
                     results[role_name] = output
                     elapsed = time.monotonic() - t0
 
@@ -261,6 +273,7 @@ class MultiAgentOrchestrator:
                     await self._fire_hook(self._on_stage_complete, role_name, output)
 
                 except Exception as e:
+                    failed.add(role_name)
                     elapsed = time.monotonic() - t0
                     err_msg = f"ERROR: {e}"
                     logger.error(f"[Orchestrator:{pipeline_id}] {role_name} ✗ {err_msg}")
@@ -282,8 +295,9 @@ class MultiAgentOrchestrator:
                 from app.v4.wiring import get_prefetcher as _gp  # keep wiring import warm
             except Exception:
                 pass
-            tasks = [asyncio.create_task(_run_role(r)) for r in self.pipeline]
-            await asyncio.gather(*tasks)
+            async with asyncio.TaskGroup() as group:
+                for name in order:
+                    group.create_task(_run_role(name))
 
         try:
             try:
@@ -302,10 +316,11 @@ class MultiAgentOrchestrator:
             pipeline_result.total_duration_s = round(time.monotonic() - t_pipeline, 2)
             # v4.0 OPT-18/19: architect-merge + QA-gate semantics folded into verdict
             pipeline_result.verdict = self._derive_verdict(results, pipeline_result.timed_out)
-            final_state = ("timeout" if pipeline_result.timed_out
-                           else "finished")
+            final_state = ('timeout' if pipeline_result.timed_out else 'error' if failed
+                           else 'interrupted' if len(results) != len(order) else 'finished')
             await self.db.close_session(session_id, state=final_state,
-                                        step_count=len(order))
+                                        step_count=sum(s.status != 'skipped' for s in pipeline_result.stages),
+                                        error=next((s.output for s in pipeline_result.stages if s.status == 'error'), None))
 
         # v3.1 FIX (failure fallback): a complex task whose engineer stage
         # errored/timed out used to be a TOTAL LOSS (verdict=error/timeout,
@@ -317,7 +332,7 @@ class MultiAgentOrchestrator:
                                if s.role_name == "engineer"), None)
         engineer_ok = (engineer_stage is not None
                        and engineer_stage.status == "completed")
-        if "engineer" in self.pipeline and not engineer_ok:
+        if not self._explicit_pipeline and 'engineer' in self.pipeline and not engineer_ok:
             logger.warning(
                 f"[Orchestrator:{pipeline_id}] Engineer stage did not complete — "
                 "falling back to the single-agent path (bounded 300s).")
@@ -327,12 +342,14 @@ class MultiAgentOrchestrator:
                     self._run_single_agent(
                         pipeline_id, goal,
                         note="fallback after pipeline failure",
-                        session_id=None),
+                        session_id=session_id),
                     timeout=fallback_budget + 30)
                 if (fb.stages and fb.stages[-1].status == "completed"
                         and fb.stages[-1].output):
                     fb.pipeline_id = pipeline_id
                     fb.stages[0].role_name = "engineer(fallback)"
+                    fb.stages = pipeline_result.stages + fb.stages
+                    fb.verdict = 'unknown'  # fallback did not receive QA approval
                     logger.info(
                         f"[Orchestrator:{pipeline_id}] fallback SUCCEEDED — "
                         "returning single-agent result.")
@@ -380,13 +397,15 @@ class MultiAgentOrchestrator:
             try:
                 agent = SHSCode(mode=self.mode, session_id=session_id)
                 output = await asyncio.wait_for(agent.run(goal), self.timeout)
+                outcome = getattr(agent, 'run_status', 'finished')
+                if outcome != 'finished' or not output or output.startswith('Agent error:'):
+                    raise RuntimeError(output or f'Agent stopped: {outcome}')
                 result.stages.append(PipelineStageResult(
                     role_name="engineer",
                     status="completed",
                     output=output,
                     duration_s=round(time.monotonic() - t0, 2),
                 ))
-                await self.db.log_message(session_id, "assistant", output[:2048])
                 await self._fire_hook(self._on_stage_complete, "engineer", output)
             except asyncio.TimeoutError:
                 result.timed_out = True
@@ -395,6 +414,7 @@ class MultiAgentOrchestrator:
                     output="TIMEOUT", duration_s=round(time.monotonic() - t0, 2)))
             except Exception as e:
                 logger.error(f"[Orchestrator:{pipeline_id}] fast path error: {e}")
+                await self._fire_hook(self._on_stage_error, 'engineer', str(e))
                 result.stages.append(PipelineStageResult(
                     role_name="engineer", status="error",
                     output=f"ERROR: {e}", duration_s=round(time.monotonic() - t0, 2)))
@@ -404,10 +424,14 @@ class MultiAgentOrchestrator:
                               else "approved" if result.stages
                               and result.stages[-1].status == "completed"
                               else "error")
-            await self.db.close_session(
-                session_id,
-                state="timeout" if result.timed_out else "finished",
-                step_count=1)
+            row = await self.db.get_session(session_id)
+            if row and (row['state'] == 'running' or result.timed_out or (
+                    result.verdict == 'error' and row['state'] == 'finished')):
+                state = 'interrupted' if not result.stages else (
+                    'finished' if result.verdict == 'approved' else result.verdict)
+                await self.db.close_session(session_id, state=state,
+                    step_count=getattr(agent, '_step_count', row['step_count']),
+                    error=result.stages[-1].output if state == 'error' else None)
             if agent is not None:
                 try:
                     await agent.cleanup()
@@ -500,19 +524,16 @@ class MultiAgentOrchestrator:
     def _derive_verdict(results: dict[str, str], timed_out: bool) -> str:
         if timed_out:
             return "timeout"
+        if any(v.startswith(('ERROR:', 'SKIPPED:')) for v in results.values()):
+            return 'error'
         qa_out = results.get("qa", "").upper()
         # SHS Code FIX: "\bAPPROVED\b" ALSO matches "NOT APPROVED" (the
         # space is a word boundary) — rework verdicts were reported as
         # approved. Negative patterns are checked first.
-        if re.search(r"\bNOT\s+APPROVED\b|\bREJECTED\b|\bDENIED\b", qa_out):
+        if re.search(r"\bNOT\s+APPROVED\b|\bREJECTED\b|\bDENIED\b|\bREWORK\b", qa_out):
             return "rework"
-        if re.search(r"\bAPPROVED\b", qa_out):
+        if re.search(r"\bAPPROVED[.!\s]*$", qa_out):
             return "approved"
-        if re.search(r"\bREWORK\b", qa_out):
-            return "rework"
-        any_error = any(v.startswith("ERROR:") for v in results.values())
-        if any_error:
-            return "error"
         return "unknown"
 
     async def _fire_hook(self, hook: Optional[Callable], *args: object) -> None:

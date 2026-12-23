@@ -117,7 +117,7 @@ explicitly so the Engineer can execute tasks in the correct order.
                     content=f"Architect failed to produce complete design: {reason}",
                     artefact=None,
                 ))
-                return f"ARCHITECT ERROR: {reason}"
+                raise RuntimeError(reason)
 
         logger.info(f"[{self.role_name}] Design complete ({len(design)} chars). Publishing to Engineer.")
         await self.bus.publish(RoleMessage(

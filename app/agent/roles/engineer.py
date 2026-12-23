@@ -121,6 +121,8 @@ Rules:
                 f"When all tasks are done, call terminate with a completion summary "
                 f"listing each task and its status."
             )
+            if engineer_agent.run_status != 'finished':
+                raise RuntimeError(implementation_result)
         finally:
             await self._cleanup_agent(engineer_agent)
 
@@ -140,6 +142,11 @@ Rules:
                     f"Please re-implement all remaining tasks from this plan:\n\n{design}\n\n"
                     f"Verify each task is complete before calling terminate."
                 )
+                if engineer_agent2.run_status != 'finished':
+                    raise RuntimeError(implementation_result)
+                decision, reason = self.decide(implementation_result)
+                if decision != RoleDecision.PROCEED:
+                    raise RuntimeError(reason)
             finally:
                 await self._cleanup_agent(engineer_agent2)
 

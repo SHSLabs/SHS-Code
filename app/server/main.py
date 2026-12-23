@@ -1279,11 +1279,17 @@ async def run_multi_agent(req: MultiAgentRequest):
     # requests silently got the default PM→Architect→Engineer→QA pipeline.
     # The orchestrator's SessionDB is also closed now (one open sqlite
     # connection leaked per request).
-    orchestrator = MultiAgentOrchestrator(mode=mode, pipeline=req.roles)
+    from app.exceptions import OrchestratorError
+    if not req.goal.strip() or req.mode.lower() not in ('build', 'plan'):
+        raise HTTPException(400, 'Provide a goal and select build or plan mode.')
     try:
-        result = await orchestrator.run(req.goal)
-    finally:
-        orchestrator.db.close()
+        orchestrator = MultiAgentOrchestrator(mode=mode, pipeline=req.roles)
+        try:
+            result = await orchestrator.run(req.goal)
+        finally:
+            orchestrator.db.close()
+    except OrchestratorError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return {"result": result}
 
 

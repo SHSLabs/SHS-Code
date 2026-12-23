@@ -18,12 +18,17 @@ async def _run(goal: str, mode: str) -> None:
     agent_mode = AgentMode.PLAN if mode.lower() == "plan" else AgentMode.BUILD
     orchestrator = MultiAgentOrchestrator(mode=agent_mode)
     logger.info(f"Multi-agent pipeline starting. Goal: {goal[:80]}")
-    result = await orchestrator.run(goal)
+    try:
+        result = await orchestrator.run_pipeline(goal)
+    finally:
+        orchestrator.db.close()
     print("\n" + "=" * 60)
     print("PIPELINE OUTPUT:")
     print("=" * 60)
-    print(result)
+    print(result.to_summary())
     print("=" * 60)
+    if result.verdict != 'approved':
+        raise SystemExit(1)
 
 
 def run_cli() -> None:

@@ -130,7 +130,6 @@ class BaseRole(ABC):
         from app.memory.short_term import ShortTermMemory
         from app.schema import Message
 
-        self.llm    = LLM()
         self.memory = ShortTermMemory()
         self.memory.add(Message.system(self._build_system_prompt()))
         self.memory.add(Message.user(initial_input))
@@ -141,16 +140,13 @@ class BaseRole(ABC):
         valid, reason = self.validate_input(initial_input)
         if not valid:
             logger.warning(f"[{self.role_name}] Input validation failed: {reason}")
-            return (
-                f"[{self.role_name}] Cannot proceed — input validation failed.\n"
-                f"Reason: {reason}\n"
-                f"Input snippet: {initial_input[:200]}"
-            )
+            raise ValueError(reason)
 
         # 2 — Main work loop (with retries)
         # SHS Code FIX (aiohttp session leak): each role creates its own
         # LLM() backend but nothing ever closed it — ~3 unclosed
         # ClientSessions per pipeline run. The backend is closed in finally.
+        self.llm = LLM()
         try:
             result = await self._think_act_publish(initial_input)
         finally:

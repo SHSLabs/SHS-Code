@@ -112,7 +112,7 @@ directly. Missing sections or vague language cause failures downstream.
                     content=f"[ESCALATION] PRD incomplete: {reason}",
                     artefact=prd,
                 ))
-                return escalation
+                raise RuntimeError(escalation)
 
         logger.info(f"[{self.role_name}] PRD complete ({len(prd)} chars). Publishing to Architect.")
         await self.bus.publish(RoleMessage(
