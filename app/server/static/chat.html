@@ -6,7 +6,7 @@
 <title>SHS Code WebChat</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <style>
 :root {
   --bg-primary: #0f1117;
@@ -63,6 +63,7 @@ html, body {
   transition: background 0.3s, color 0.3s;
 }
 
+body { display: flex; flex-direction: column; height: 100dvh; }
 /* ─── Auth Bar ─── */
 .auth-bar {
   background: var(--bg-secondary);
@@ -157,7 +158,9 @@ html, body {
 .chat-container {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 90px);
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   max-width: 900px;
   margin: 0 auto;
 }
@@ -208,6 +211,7 @@ html, body {
 }
 
 .message-bubble {
+  min-width: 0;
   border-radius: var(--radius);
   padding: 10px 16px;
   font-size: 14px;
@@ -376,6 +380,7 @@ html, body {
 
 .input-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-top: 6px;
@@ -444,8 +449,11 @@ html, body {
 /* ─── Responsive ─── */
 @media (max-width: 640px) {
   .message { max-width: 95%; }
-  .auth-bar input { width: 200px; }
-  .chat-container { height: calc(100vh - 82px); }
+  .auth-bar input { flex: 1; min-width: 110px; }
+  .header, .input-area, .messages { padding: 10px; }
+  .header h1 { font-size: 15px; }
+  .header-actions { gap: 3px; }
+  .input-row textarea { min-width: 0; }
 }
 </style>
 </head>
@@ -455,8 +463,8 @@ html, body {
 <div class="auth-bar">
   <label for="api-key-input">🔑 API Key:</label>
   <input type="password" id="api-key-input" placeholder="Enter SHSCODE_API_KEY (optional)">
-  <button id="connect-btn" onclick="connectWebSocket()">Connect</button>
-  <span class="auth-status" id="auth-status">Disconnected</span>
+  <button id="connect-btn">Connect</button>
+  <span class="auth-status" id="auth-status" role="status">Disconnected</span>
 </div>
 
 <!-- Header -->
@@ -475,7 +483,7 @@ html, body {
 <!-- Chat container -->
 <div class="chat-container">
   <!-- Messages -->
-  <div class="messages" id="messages"></div>
+  <div class="messages" id="messages" role="log"></div>
 
   <!-- Canvas preview (collapsible) -->
   <div id="canvas-container" style="display:none; padding: 0 20px 10px;">
@@ -492,13 +500,14 @@ html, body {
         placeholder="Type your message... (Shift+Enter for new line, Enter to send)"
         rows="1"
       ></textarea>
-      <button class="send-btn" id="send-btn" onclick="sendMessage()">➤</button>
+      <button class="send-btn" id="send-btn" aria-label="Send" onclick="sendMessage()">➤</button>
     </div>
     <div class="input-actions">
-      <button onclick="document.getElementById('file-input').click()">📎 Attach</button>
+      <button id="attach-btn" onclick="document.getElementById('file-input').click()">📎 Attach text (64 KiB)</button>
       <button onclick="insertMarkdown('`code`')"> &lt;/&gt; Code</button>
       <span class="input-hint">Enter to send · Shift+Enter for newline</span>
     </div>
+    <div id="attachments" class="input-actions"></div>
     <input type="file" id="file-input" multiple onchange="handleFileSelect(event)">
   </div>
 </div>
@@ -507,26 +516,25 @@ html, body {
 // ─── State ───
 let ws = null;
 let sessionId = generateSessionId();
-let isConnected = false;
 let pendingFiles = [];
+let readingFiles = false, busy = false, pending = null, reply = null;
 
-// ─── Configure marked ───
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-  headerIds: false,
-  mangle: false
-});
+function updateControls() {
+  document.getElementById('send-btn').disabled = busy || readingFiles;
+  document.getElementById('attach-btn').disabled = readingFiles || !!pending;
+  messageInput.readOnly = !!pending;
+}
+
+function endTurn() {
+  hideTypingIndicator();
+  busy = false;
+  pending = reply = null;
+  updateControls();
+}
 
 // ─── Helpers ───
 function generateSessionId() {
   return 'web-' + Math.random().toString(36).substring(2, 10);
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
 }
 
 function getApiUrl() {
@@ -539,6 +547,7 @@ function getApiKey() {
 }
 
 function insertMarkdown(snippet) {
+  if (pending) return;
   const ta = document.getElementById('message-input');
   const start = ta.selectionStart;
   const end = ta.selectionEnd;
@@ -550,10 +559,7 @@ function insertMarkdown(snippet) {
 
 // ─── WebSocket ───
 function connectWebSocket() {
-  if (ws) {
-    ws.close();
-  }
-
+  if (ws) return;
   const statusEl = document.getElementById('auth-status');
   statusEl.textContent = 'Connecting...';
   statusEl.className = 'auth-status';
@@ -572,8 +578,10 @@ function connectWebSocket() {
     return;
   }
 
+  const socket = ws;
+  document.getElementById('connect-btn').textContent = 'Disconnect';
   ws.onopen = () => {
-    isConnected = true;
+    if (socket !== ws) return;
     statusEl.textContent = '● Connected';
     statusEl.className = 'auth-status connected';
     document.getElementById('connect-btn').textContent = 'Disconnect';
@@ -581,6 +589,7 @@ function connectWebSocket() {
   };
 
   ws.onmessage = (event) => {
+    if (socket !== ws) return;
     try {
       const msg = JSON.parse(event.data);
       handleMessage(msg);
@@ -590,15 +599,13 @@ function connectWebSocket() {
   };
 
   ws.onclose = (event) => {
-    isConnected = false;
-    const reason = event.reason || 'disconnected';
-    statusEl.textContent = 'Disconnected';
-    statusEl.className = 'auth-status error';
-    document.getElementById('connect-btn').textContent = 'Connect';
-    addSystemMessage(`Disconnected: ${reason}`);
+    if (socket !== ws) return;
+    disconnectWebSocket();
+    addSystemMessage(event.reason || 'Connection lost. Check the server and API key, then reconnect.');
   };
 
   ws.onerror = () => {
+    if (socket !== ws) return;
     statusEl.textContent = 'Connection error';
     statusEl.className = 'auth-status error';
   };
@@ -609,15 +616,12 @@ function disconnectWebSocket() {
     ws.close();
     ws = null;
   }
-  isConnected = false;
-}
-
-function sendRaw(data) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(data));
-  } else {
-    addSystemMessage('Not connected. Click "Connect" to start.');
-  }
+  if (busy) addSystemMessage('Disconnected during a run. The server may still be working.');
+  endTurn();
+  const status = document.getElementById('auth-status');
+  status.textContent = 'Disconnected';
+  status.className = 'auth-status';
+  document.getElementById('connect-btn').textContent = 'Connect';
 }
 
 // ─── Message handling ───
@@ -628,7 +632,16 @@ function handleMessage(msg) {
       break;
 
     case 'agent_start':
-      addSystemMessage(`🚀 Agent started: ${escapeHtml(msg.prompt || '')}`);
+      if (pending) {
+        addMessage('user', pending);
+        messageInput.value = '';
+        autoResize(messageInput);
+        pendingFiles = [];
+        renderFiles();
+        pending = null;
+      }
+      busy = true;
+      updateControls();
       showTypingIndicator();
       break;
 
@@ -636,22 +649,29 @@ function handleMessage(msg) {
       addStepBadge(`Step ${msg.step}`, 'step_start');
       break;
 
-    case 'step_output':
+    case 'llm_delta':
+      if (!busy || !msg.text) break;
       hideTypingIndicator();
-      appendAssistantMessage(msg.content || '', false);
-      showTypingIndicator();
+      if (!reply) reply = addMessage('assistant', '');
+      reply.append(msg.text);
+      document.getElementById('messages').scrollTop = document.getElementById('messages').scrollHeight;
       break;
 
     case 'agent_done':
-      hideTypingIndicator();
-      appendAssistantMessage(msg.output || '', true);
-      addStepBadge('Done', 'agent_done');
+      if (msg.output) renderReply(reply || addMessage('assistant', ''), msg.output);
+      endTurn();
+      if (msg.state === 'finished') addStepBadge('Done', 'agent_done');
+      else addStepBadge(`${msg.state || 'Stopped'} · ${msg.finish_reason || ''}`, 'agent_error');
+      break;
+
+    case 'agent_cancelled':
+      endTurn();
+      addSystemMessage('Run cancelled.');
       break;
 
     case 'agent_error':
-      hideTypingIndicator();
-      addStepBadge('Error', 'agent_error');
-      addSystemMessage(`⚠️ Agent error: ${escapeHtml(msg.error || 'Unknown')}`);
+      endTurn();
+      addSystemMessage(`⚠️ ${msg.error || 'Agent error'}`);
       break;
 
     case 'message':
@@ -661,16 +681,16 @@ function handleMessage(msg) {
         return;
       }
       hideTypingIndicator();
-      appendAssistantMessage(msg.text || msg.content || '', true);
+      addMessage('assistant', msg.text || msg.content || '', true);
       break;
 
     case 'broadcast':
-      addSystemMessage(`📢 ${escapeHtml(msg.text || '')}`);
+      addSystemMessage(`📢 ${msg.text || ''}`);
       break;
 
     case 'error':
-      hideTypingIndicator();
-      addSystemMessage(`❌ ${escapeHtml(msg.message || '')}`);
+      endTurn();
+      addSystemMessage(`❌ ${msg.message || 'Message rejected.'}`);
       break;
 
     case 'canvas_update':
@@ -678,7 +698,7 @@ function handleMessage(msg) {
       break;
 
     default:
-      console.log('Unknown message type:', msg.type, msg);
+      break;
   }
 }
 
@@ -696,8 +716,9 @@ function addMessage(role, content, isMarkdown = false) {
   bubble.className = 'message-bubble';
 
   if (isMarkdown && role === 'assistant') {
-    bubble.innerHTML = marked.parse(content);
+    renderReply(bubble, content);
   } else {
+    bubble.style.whiteSpace = 'pre-wrap';
     bubble.textContent = content;
   }
 
@@ -709,23 +730,24 @@ function addMessage(role, content, isMarkdown = false) {
   return bubble;
 }
 
-function appendAssistantMessage(content, isMarkdown = false) {
-  // Find or create the last assistant message bubble to append to
-  const container = document.getElementById('messages');
-  let lastAssistant = container.querySelector('.message.assistant:last-child .message-bubble');
-
-  if (!lastAssistant) {
-    addMessage('assistant', '', false);
-    lastAssistant = container.querySelector('.message.assistant:last-child .message-bubble');
-  }
-
-  if (isMarkdown) {
-    lastAssistant.innerHTML += marked.parse('\n' + content);
-  } else {
-    lastAssistant.innerHTML += '<br>' + escapeHtml(content);
-  }
-
-  container.scrollTop = container.scrollHeight;
+function renderReply(bubble, content) {
+  // Plain text is always available, including on disconnected networks.
+  bubble.textContent = content;
+  bubble.style.whiteSpace = 'pre-wrap';
+  if (!window.marked?.parse) return;
+  try {
+    const template = document.createElement('template');
+    template.innerHTML = marked.parse(content, {breaks: true, gfm: true});
+    const tags = new Set('P BR HR PRE CODE UL OL LI STRONG EM H1 H2 H3 H4 H5 H6 A BLOCKQUOTE TABLE THEAD TBODY TR TH TD DEL'.split(' '));
+    for (const node of template.content.querySelectorAll('*')) {
+      if (!tags.has(node.tagName)) return;
+      const href = node.getAttribute('href');
+      for (const attr of [...node.attributes]) node.removeAttribute(attr.name);
+      if (node.tagName === 'A' && /^https?:\/\//i.test(href)) node.href = href;
+    }
+    bubble.replaceChildren(template.content);
+    bubble.style.whiteSpace = '';
+  } catch { /* Keep the full plain-text reply. */ }
 }
 
 function addSystemMessage(text) {
@@ -735,7 +757,7 @@ function addSystemMessage(text) {
 
   const bubble = document.createElement('div');
   bubble.className = 'message-bubble';
-  bubble.innerHTML = text;
+  bubble.textContent = text;
 
   div.appendChild(bubble);
   container.appendChild(div);
@@ -780,16 +802,26 @@ function hideTypingIndicator() {
 }
 
 function clearMessages() {
+  const reconnect = !!ws;
+  disconnectWebSocket();
+  document.getElementById('canvas-container').style.display = 'none';
+  document.getElementById('canvas-iframe').src = 'about:blank';
   document.getElementById('messages').innerHTML = '';
   sessionId = generateSessionId();
   addSystemMessage('Chat cleared. New session: ' + sessionId);
+  if (reconnect) connectWebSocket();
 }
 
 // ─── Send message ───
 function sendMessage() {
+  if (busy || readingFiles) return;
   const input = document.getElementById('message-input');
   const text = input.value.trim();
   if (!text && pendingFiles.length === 0) return;
+  if (ws?.readyState !== WebSocket.OPEN) {
+    addSystemMessage('Not connected. Click Connect and send again. Your draft is saved here.');
+    return;
+  }
 
   // Show user message
   let displayText = text;
@@ -797,57 +829,58 @@ function sendMessage() {
     displayText += (text ? '\n' : '') + pendingFiles.map(f => `📎 ${f.name}`).join('\n');
   }
 
-  addMessage('user', displayText);
-  input.value = '';
-  autoResize(input);
-
-  // Build WS payload
-  const payload = {
-    type: 'prompt',
-    prompt: text,
-    mode: 'build',
-    max_steps: 30,
-  };
-
-  // Attach files as base64
-  if (pendingFiles.length > 0) {
-    payload.files = pendingFiles.map(f => ({
-      name: f.name,
-      type: f.type,
-      data: f.data,
-    }));
-    pendingFiles = [];
+  try {
+    ws.send(JSON.stringify({type: 'prompt', prompt: text, files: pendingFiles}));
+    pending = displayText;
+    busy = true;
+    updateControls();
+  } catch {
+    addSystemMessage('Send failed. Reconnect and try again.');
   }
-
-  sendRaw(payload);
 }
 
 // ─── File handling ───
-function handleFileSelect(event) {
-  const files = event.target.files;
-  if (!files.length) return;
-
-  Array.from(files).forEach(file => {
-    if (file.size > 10 * 1024 * 1024) {
-      addSystemMessage(`⚠️ File too large: ${file.name} (max 10MB)`);
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const base64 = e.target.result.split(',')[1];
-      pendingFiles.push({
-        name: file.name,
-        type: file.type,
-        data: base64,
-      });
-      addSystemMessage(`📎 Attached: ${file.name}`);
+function renderFiles() {
+  const tray = document.getElementById('attachments');
+  tray.replaceChildren();
+  for (const file of pendingFiles) {
+    const btn = document.createElement('button');
+    btn.textContent = `${file.name} ×`;
+    btn.title = 'Remove attachment';
+    btn.onclick = () => {
+      if (pending || readingFiles) return;
+      pendingFiles = pendingFiles.filter(f => f !== file);
+      renderFiles();
     };
-    reader.readAsDataURL(file);
-  });
+    tray.appendChild(btn);
+  }
+}
 
-  // Reset file input
+async function handleFileSelect(event) {
+  const files = Array.from(event.target.files);
   event.target.value = '';
+  if (readingFiles || pending) return;
+  readingFiles = true;
+  updateControls();
+  let size = pendingFiles.reduce((total, f) => total + f.size, 0);
+  for (const file of files) {
+    if (size + file.size > 65536) {
+      addSystemMessage(`${file.name}: attach up to 64 KiB total.`);
+      continue;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+      if (!text || text.includes('\0')) throw new Error();
+      pendingFiles.push({name: file.name, size: file.size, data: btoa(String.fromCharCode(...bytes))});
+      size += file.size;
+    } catch {
+      addSystemMessage(`${file.name}: choose a nonempty UTF-8 text file.`);
+    }
+  }
+  readingFiles = false;
+  renderFiles();
+  updateControls();
 }
 
 // ─── Theme toggle ───
@@ -904,7 +937,7 @@ function autoResize(textarea) {
 const messageInput = document.getElementById('message-input');
 
 messageInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     sendMessage();
   }
@@ -917,17 +950,14 @@ messageInput.addEventListener('input', () => {
 // Connect button toggles
 document.getElementById('connect-btn').addEventListener('click', (e) => {
   e.preventDefault();
-  if (isConnected) {
+  if (ws) {
     disconnectWebSocket();
   } else {
     connectWebSocket();
   }
 });
 
-// Auto-connect on load if no API key required
-window.addEventListener('load', () => {
-  addSystemMessage('Welcome to SHS Code WebChat. Click "Connect" to begin.');
-});
+addSystemMessage('Welcome to SHS Code WebChat. Click Connect to begin.');
 </script>
 </body>
 </html>
