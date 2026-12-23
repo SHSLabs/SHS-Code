@@ -455,7 +455,7 @@ def walk_source_files(root: Path, max_files: int = 20000) -> List[Path]:
         for e in entries:
             if len(out) >= max_files:
                 break
-            if should_skip_path(e):
+            if should_skip_path(e.relative_to(root)):
                 continue
             if e.is_dir():
                 stack.append(e)

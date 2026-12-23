@@ -44,6 +44,22 @@ def py_project(tmp_path, monkeypatch):
 
 
 class TestIndexer:
+    def test_project_below_ignored_ancestor(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('SHSCODE_HOME', str(tmp_path / 'home'))
+        root = tmp_path / '.cache' / 'build' / 'project'
+        (root / 'build').mkdir(parents=True)
+        (root / 'main.py').write_text('def visible(): pass')
+        (root / 'pyproject.toml').touch()
+        (root / 'build' / 'junk.py').touch()
+        (root / 'build' / 'pyproject.toml').touch()
+        cache = IntelligenceCache(root)
+        try:
+            cache.refresh()
+            assert cache.indexed_files() == ['main.py']
+            assert search_dispatch(cache, 'filename', 'pyproject.toml')['results'] == ['pyproject.toml']
+        finally:
+            cache.close()
+
     def test_python_ast_symbols(self, py_project):
         src = (py_project / "app_pkg" / "auth.py").read_text()
         symbols, imports = index_file("app_pkg/auth.py", src, "python")
