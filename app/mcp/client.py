@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import uuid
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from app.logger import logger
 from app.schema import ToolResult
@@ -33,7 +35,7 @@ class MCPClient:
         self.transport = transport
         self.command = command
         self.args = args or []
-        self.url = url
+        self.url = url.rstrip('/') if url else None
         self._tools: ToolCollection = ToolCollection()
         self._process: Optional[asyncio.subprocess.Process] = None
         self._stderr_task: Optional[asyncio.Task] = None
@@ -120,13 +122,27 @@ class MCPClient:
             logger.debug(f"[MCP:{self.name}] initialize handshake skipped ({e}) — "
                          f"server may be a simple JSON-RPC tool host")
 
+    def _http_options(self) -> dict:
+        """Only send the optional client key to the explicitly paired base URL."""
+        key = os.getenv('SHSCODE_MCP_API_KEY')
+        trusted = os.getenv('SHSCODE_MCP_URL', '').strip().rstrip('/')
+        if not key or not trusted or trusted != self.url:
+            return {}
+        uri = urlsplit(trusted)
+        local = uri.hostname in ('127.0.0.1', 'localhost', '::1')
+        if (not uri.hostname or uri.username is not None or uri.query or uri.fragment or
+                not (uri.scheme == 'https' or (local and uri.scheme == 'http'))):
+            raise ValueError('Use an HTTPS or loopback MCP base URL without credentials or query parameters.')
+        return {'headers': {'X-API-Key': key}, 'allow_redirects': False}
+
     async def _connect_sse(self) -> None:
         if not self.url:
             raise ValueError("url required for SSE transport")
         try:
             import aiohttp
             async with aiohttp.ClientSession() as session:
-                async with session.get(f"{self.url}/tools/list", timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                async with session.get(f"{self.url}/tools/list", timeout=aiohttp.ClientTimeout(total=10),
+                                       **self._http_options()) as resp:
                     resp.raise_for_status()
                     data = await resp.json()
             self._register_tools(data.get('tools'))
@@ -213,6 +229,7 @@ class MCPClient:
                         f"{self.url}/tools/call",
                         json={"name": name, "arguments": arguments},
                         timeout=aiohttp.ClientTimeout(total=30),
+                        **self._http_options(),
                     ) as resp:
                         # SHS Code FIX: HTTP status was never checked — a 4xx/5xx
                         # body became the tool OUTPUT, reporting failures as

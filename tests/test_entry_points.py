@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,26 @@ def _run(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
         text=True,
         timeout=timeout,
     )
+
+
+def test_initial_cli_config_observes_flags(tmp_path):
+    # Use a fresh interpreter: earlier tests may already have imported the logger.
+    script = '''
+from app import cli
+async def inspect_config(*args, **kwargs):
+    from app.config import Config
+    cfg = Config.get()
+    assert cfg.llm.model == 'selected-model', cfg.llm.model
+    assert cfg.max_steps == 7, cfg.max_steps
+    assert cfg.active_config_path().parent.name == 'selected-profile'
+cli._interactive_loop = inspect_config
+cli.main()
+'''
+    env = dict(os.environ, HOME=str(tmp_path), SHSCODE_HOME=str(tmp_path / '.shscode'),
+               SHSCODE_MOBILE_PROVIDER='mock', LLM_MODEL_OVERRIDE='initial',
+               SHSCODE_MAX_STEPS='5', PYTHONPATH=str(REPO_ROOT))
+    subprocess.run([PY, '-c', script, '--model', 'selected-model', '--profile', 'selected-profile',
+                    '--max-steps', '7'], cwd=tmp_path, env=env, check=True, timeout=60)
 
 
 class TestRunFlowHelp:

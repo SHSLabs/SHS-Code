@@ -1066,6 +1066,7 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
             if not target:
                 return f"No MCP server named {sarg}."
             s = target[0]
+            client = None
             try:
                 from app.mcp.client import MCPClient
                 client = MCPClient(name=s.name, transport=s.transport,
@@ -1079,10 +1080,12 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
                     tl = tools.get(tn)
                     desc = (tl.description or "")[:70] if tl else ""
                     lines.append(f"  {tn}: {desc}")
-                await client.disconnect()
                 return "\n".join(lines)
             except Exception as e:
                 return f"MCP inspect failed for {s.name}: {e}"
+            finally:
+                if client is not None:
+                    await client.disconnect()
         return f"Unknown /mcp action: {action}. Use list|add|remove|inspect."
 
     # ------------------------------------------------------------------ connectors
@@ -2384,15 +2387,6 @@ def _main() -> None:
         from app.daemon import follow_log
         raise SystemExit(follow_log(args.attach_run))
 
-    # v4.2.0 ("sab jagah" rule): commits made anywhere in this process —
-    # /github commands or agent bash sessions — carry the SHS-Agent
-    # identity (author, committer, Co-Authored-By trailer).
-    try:
-        from app.git_providers.agent_identity import apply_agent_git_env
-        apply_agent_git_env()
-    except Exception:
-        pass
-
     # v4.3.0: the user decides the step budget. An explicit --max-steps is
     # the highest-priority layer (beats config files AND their env vars)
     # and flows through the SAME shared resolution every entry point uses.
@@ -2410,6 +2404,14 @@ def _main() -> None:
     if args.no_color:
         os.environ["NO_COLOR"] = "1"
         os.environ["TERM"] = "dumb"
+
+    # Importing the Git providers initializes the logger and caches Config.
+    # Apply all CLI overrides first so even the first agent sees them.
+    try:
+        from app.git_providers.agent_identity import apply_agent_git_env
+        apply_agent_git_env()
+    except Exception:
+        pass
 
     from app.config import Config
     if Config.get().llm.provider == 'mock':

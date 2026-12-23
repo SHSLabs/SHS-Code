@@ -56,6 +56,38 @@ async def test_failed_http_discovery():
         assert not client._connected
 
 
+async def test_scoped_http_key(monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+    calls = []
+
+    async def handler(request):
+        calls.append((request.path, request.headers.get('X-API-Key')))
+        if request.method == 'GET':
+            return web.json_response({'tools': [{'name': 'echo'}]})
+        return web.json_response({'content': [{'text': 'ok'}]})
+
+    app = web.Application()
+    app.router.add_route('*', '/{base}/tools/{action}', handler)
+    monkeypatch.setenv('SHSCODE_MCP_API_KEY', 'test-only')
+    async with TestServer(app) as server:
+        monkeypatch.setenv('SHSCODE_MCP_URL', str(server.make_url('/trusted/')))
+        for base in ('trusted', 'other'):
+            client = MCPClient('host', transport='sse', url=str(server.make_url('/' + base)))
+            try:
+                tools = await client.connect()
+                assert (await tools.get('echo').execute()).output == 'ok'
+                if base == 'trusted':
+                    assert client._http_options()['allow_redirects'] is False
+            finally:
+                await client.disconnect()
+    assert calls == [('/trusted/tools/list', 'test-only'), ('/trusted/tools/call', 'test-only'),
+                     ('/other/tools/list', None), ('/other/tools/call', None)]
+    monkeypatch.setenv('SHSCODE_MCP_URL', 'http://example.org')
+    with pytest.raises(ValueError, match='HTTPS'):
+        MCPClient('remote', 'sse', url='http://example.org')._http_options()
+
+
 async def test_mcp_two_agent_turns(tmp_workspace, monkeypatch):
     from app.config import Config, MCPServerDef
     from app.agent.shscode import SHSCode
