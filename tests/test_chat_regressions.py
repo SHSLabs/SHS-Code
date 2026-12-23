@@ -130,3 +130,38 @@ async def test_latest_respects_archive_and_activity(tmp_db):
     await tmp_db.archive_session(older)
     await tmp_db.close_session(newer, state='interrupted')
     assert await tmp_db.latest_session(include_interrupted=False) is None
+
+
+def test_bad_config_cli(tmp_path):
+    (tmp_path / 'config.toml').write_text('[logging]\nmax_steps=5')
+    result = cli(tmp_path, 'Hi')
+    assert result.returncode != 0 and 'max_steps' in result.stderr
+    assert 'Traceback' not in result.stderr
+
+
+def test_demo_cli(tmp_path):
+    result = cli(tmp_path, 'Hi')
+    assert 'demo' in result.stderr.lower() and 'LLM_BASE_URL' in result.stderr
+
+
+def test_provider_error_cli(tmp_path, provider):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmax_retries=1')
+    result = cli(tmp_path, 'Hi FAIL401')
+    assert result.returncode != 0 and '401' in result.stderr and 'Traceback' not in result.stderr
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='Unix daemon')
+async def test_detached_error(tmp_path, provider):
+    (tmp_path / 'config.toml').write_text(
+        f'[llm]\nprovider="universal"\nbase_url="{provider[0]}"\nmax_retries=1')
+    result = cli(tmp_path, '--detach', 'Hi FAIL401')
+    assert result.returncode == 0, result.stderr
+    values = dict(line.strip().split(':', 1) for line in result.stdout.splitlines() if ':' in line)
+    path = Path(values['registry'].strip())
+    async with asyncio.timeout(15):
+        while not path.exists() or json.loads(path.read_text())['status'] == 'running':
+            await asyncio.sleep(.1)
+    row = json.loads(path.read_text())
+    assert row['session_id'] == values['session'].strip() and row['status'] == 'error'
+    assert 'not found' not in Path(values['log'].strip()).read_text()

@@ -122,8 +122,9 @@ def list_runs(limit: int = 30) -> list[dict]:
         except Exception:
             continue
         alive = pid_alive(int(data.get("pid") or 0))
-        data["alive"] = alive
-        data["status"] = "running" if alive else data.get("status", "exited")
+        data["alive"] = alive and data.get('status') == 'running'
+        if not alive and data.get('status') == 'running':
+            data['status'] = 'exited'
         out.append(data)
         if len(out) >= limit:
             break
@@ -213,6 +214,7 @@ def start_detached_run(argv: list[str], run_id: Optional[str] = None,
             pass
         register_run(run_id, os.getpid(), session_id or "", prompt,
                      log_path, argv=argv, detached_by=detached_by)
+        os.environ['SHSCODE_DETACHED_RUN_ID'] = run_id
         if cwd:
             os.chdir(cwd)
         exe = os.environ.get("SHSCODE_PYTHON") or _same_interpreter()
@@ -237,7 +239,7 @@ def format_runs_table(runs: list[dict]) -> str:
         return "No detached runs registered yet."
     lines = []
     for r in runs:
-        alive = "● running" if r.get("alive") else "○ exited"
+        alive = "● running" if r.get("alive") else f"○ {r.get('status', 'exited')}"
         age = int(max(0, time.time() - float(r.get("started_at") or 0)))
         age_s = f"{age//3600}h{(age%3600)//60:02d}m" if age >= 3600 else f"{age//60}m{age%60:02d}s"
         prompt = (r.get("prompt") or "").replace("\n", " ")[:46]

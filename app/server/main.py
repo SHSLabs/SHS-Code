@@ -424,7 +424,6 @@ async def run_agent(req: RunRequest):
         daemon_argv = ["-m", "app", req.prompt, "--session", session_id]
         if req.max_steps is not None:
             daemon_argv += ["--max-steps", str(req.max_steps)]
-        os.environ["SHSCODE_DETACHED_RUN_ID"] = run_id
         info = start_detached_run(
             daemon_argv, run_id=run_id, session_id=session_id,
             prompt=req.prompt, detached_by="server", cwd=os.getcwd())

@@ -2298,7 +2298,9 @@ async def _run_prompt(agent, prompt: str, skin: dict, runtime: dict) -> None:
                 except Exception:
                     print()
         answer = (result or "").strip()
-        if not (streamed and answer and answer == streamed):
+        if agent.state.value.lower() == 'error':
+            _print_message('error', answer or 'Run failed.', skin)
+        elif not (streamed and answer and answer == streamed):
             _print_message("assistant", result or "(no output)", skin)
         try:
             info = agent.llm.backend_info()
@@ -2324,6 +2326,19 @@ async def _run_prompt(agent, prompt: str, skin: dict, runtime: dict) -> None:
 # ──────────────────────────────────────────────────────────────────────────────
 
 def main() -> None:
+    from app.exceptions import ConfigError
+    try:
+        _main()
+    except (ConfigError, ValueError, ImportError, OSError) as exc:
+        print(f'SHS Code: {exc}', file=sys.stderr)
+        run_id = os.environ.get('SHSCODE_DETACHED_RUN_ID')
+        if run_id:
+            from app.daemon import update_run
+            update_run(run_id, status='error')
+        raise SystemExit(2) from None
+
+
+def _main() -> None:
     import argparse
     parser = argparse.ArgumentParser(
         description="SHS Code — Persistent Autonomous Coding Agent (SHS Lab)",
@@ -2386,6 +2401,11 @@ def main() -> None:
         os.environ["NO_COLOR"] = "1"
         os.environ["TERM"] = "dumb"
 
+    from app.config import Config
+    if Config.get().llm.provider == 'mock':
+        print('Demo mode (MockLLM): responses are simulated. Configure [llm] in config.toml '
+              'or set LLM_BASE_URL and LLM_MODEL for a real provider.', file=sys.stderr)
+
     if args.prompt:
         # Single-shot mode: SHSCode "do something"
         prompt_text = " ".join(args.prompt)
@@ -2402,7 +2422,21 @@ def main() -> None:
         if args.detach:
             from app.daemon import start_detached_run, new_run_id
             run_id = new_run_id()
-            session_id = "detached-" + run_id.split("-")[-1]
+            async def detached_session():
+                from app.db.session import SessionDB
+                db = SessionDB()
+                try:
+                    if args.session or args.continue_last:
+                        row = await (db.get_session(args.session) if args.session else db.latest_session())
+                        if row:
+                            return row['id']
+                        if args.session:
+                            raise ValueError(f'Session {args.session} not found.')
+                    return await db.create_session(prompt_text)
+                finally:
+                    db.close()
+
+            session_id = asyncio.run(detached_session())
             daemon_argv = ["-m", "app"]
             daemon_argv += args.prompt
             if args.model:
@@ -2414,9 +2448,6 @@ def main() -> None:
             if args.no_color:
                 daemon_argv += ["--no-color"]
             daemon_argv += ["--session", session_id]
-            # the daemon inherits env (incl. this var) across exec — it lets
-            # the one-shot path keep its registry entry's status truthful
-            os.environ["SHSCODE_DETACHED_RUN_ID"] = run_id
             info = start_detached_run(
                 daemon_argv, run_id=run_id, session_id=session_id,
                 prompt=prompt_text, detached_by="cli", cwd=os.getcwd())
@@ -2438,11 +2469,12 @@ def main() -> None:
             # v3.0 conversation continuity: resolve the session to continue.
             # --session ID wins; --continue picks the most recent session in
             # this workspace. Fresh runs get a brand-new session as before.
+            from app.db.session import SessionDB
+            db = SessionDB()
             session_id = None
             try:
                 if args.session:
-                    from app.db.session import SessionDB
-                    row = await SessionDB().get_session(args.session)
+                    row = await db.get_session(args.session)
                     if row is None:
                         _print_message("system",
                             f"Session {args.session} not found — starting a new session.",
@@ -2450,8 +2482,7 @@ def main() -> None:
                     else:
                         session_id = args.session
                 elif args.continue_last:
-                    from app.db.session import SessionDB
-                    row = await SessionDB().latest_session()
+                    row = await db.latest_session()
                     if row is None:
                         _print_message("system",
                             "No previous session found — starting a new session.", skin)
@@ -2468,8 +2499,7 @@ def main() -> None:
                     # auto-continue the most recent session when it is recent
                     # (<= 30 min) and not live 'running' in another process.
                     import time as _time
-                    from app.db.session import SessionDB
-                    row = await SessionDB().latest_session()
+                    row = await db.latest_session()
                     if row is not None and row.get("state") != "running":
                         try:
                             age_s = max(0.0, _time.time() - float(row.get('ended_at') or row.get("started_at") or 0))
@@ -2482,6 +2512,8 @@ def main() -> None:
                                 f"(goal: {row.get('goal', '')[:60]})", skin)
             except Exception as e:
                 _print_message("system", f"Session lookup failed: {e}", skin)
+            finally:
+                db.close()
 
             agent = SHSCode(session_id=session_id)
 
@@ -2504,7 +2536,9 @@ def main() -> None:
                           "(resumable via --continue)…", flush=True)
                     run_task.cancel()
 
-                for _sig in (_signal.SIGTERM, _signal.SIGHUP):
+                for _sig in (_signal.SIGTERM, getattr(_signal, 'SIGHUP', None)):
+                    if _sig is None or (_sig != _signal.SIGTERM and os.getenv('SHSCODE_DETACHED_RUN_ID')):
+                        continue
                     try:
                         loop.add_signal_handler(_sig, _graceful_term)
                     except (NotImplementedError, RuntimeError, ValueError):
@@ -2517,7 +2551,10 @@ def main() -> None:
                         result = None
                         print("\nRun interrupted — state checkpointed. "
                               "Resume with:  SHSCode --continue", flush=True)
-                if result:
+                status = agent._final_session_state()[0] if result is not None else 'interrupted'
+                if status == 'error':
+                    print(result or 'Run failed.', file=sys.stderr)
+                elif result:
                     _print_message("assistant", result or "(no output)", skin)
                 # v3.0: surface the session id so the next one-shot can
                 # continue this conversation (SHSCode --session <id> ...).
@@ -2529,12 +2566,14 @@ def main() -> None:
                     if det_id:
                         try:
                             from app.daemon import update_run
-                            update_run(det_id, status="finished",
+                            update_run(det_id, status=status,
                                        session_id=sid,
                                        steps=agent._step_count,
                                        finish_reason=getattr(agent, "_finish_reason", ""))
                         except Exception:
                             pass
+                if status != 'finished':
+                    raise SystemExit(130 if status == 'interrupted' else 1)
             finally:
                 # SHS Code FIX (one-shot leak regression): complete async
                 # resource lifecycle — agent (LLM aiohttp session, tools,

@@ -1397,6 +1397,8 @@ class BaseAgent(ABC):
         """
         state = getattr(self.state, "value", str(self.state)).lower()
         if state == "finished":
+            if self._finish_reason in ('max_steps', 'token_budget'):
+                return 'partial', self._finish_reason
             return "finished", None
         if state == "error":
             return "error", (
