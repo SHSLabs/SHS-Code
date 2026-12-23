@@ -147,9 +147,12 @@ _logger.setLevel(getattr(logging, _log_level, logging.DEBUG))
 
 _logger.trace = lambda msg, *args, **kwargs: _logger.log(logging.TRACE, msg, *args, **kwargs)
 
-_logger.addFilter(ContextFilter())
+# Propagated child records bypass the parent logger's filters. Both output
+# formats require these fields, including for shscode.config and events.
+_context_filter = ContextFilter()
 
 _console_handler = logging.StreamHandler(sys.stderr)
+_console_handler.addFilter(_context_filter)
 # v3.0.3: console shows WARNING+ by default (clean terminal); the file handler
 # below keeps the full DEBUG/TRACE detail. Progress UX comes from the
 # spinner/activity feed; full diagnostics live in logs/*.log and /log.
@@ -170,6 +173,7 @@ _file_formatter = logging.Formatter(
     "{name}:{funcName}:{lineno} — {message}",
     style="{",
 )
+_file_handler.addFilter(_context_filter)
 _file_handler.setFormatter(_file_formatter)
 _logger.addHandler(_file_handler)
 

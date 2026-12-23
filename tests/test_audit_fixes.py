@@ -395,6 +395,21 @@ class TestPathResolution:
                 os.environ.pop("SHSCODE_HOME", None)
 
 
+def test_child_logger_context(monkeypatch):
+    import logging
+    from app import logger
+    messages = []
+    for handler in (logger._file_handler, logger._console_handler):
+        monkeypatch.setattr(handler, 'emit', lambda record, h=handler: messages.append(h.format(record)))
+    tokens = logger.set_log_context(agent_name='test-agent', trace_id='test-trace')
+    try:
+        logging.getLogger('shscode.config').error('config issue')
+    finally:
+        logger.reset_log_context(tokens)
+    assert len(messages) == 2
+    assert all('test-agent' in msg and 'test-trace' in msg and 'config issue' in msg for msg in messages)
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Filename search — config files findable
 # ═════════════════════════════════════════════════════════════════════════════
