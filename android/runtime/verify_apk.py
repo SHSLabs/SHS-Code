@@ -16,12 +16,15 @@ from base import ANDROID, CACHE, PAYLOAD
 def verify_signature(tools, apk):
     result = subprocess.check_output([tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk], text=True)
     print(result)
-    certificate = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)', result)
-    assert certificate, 'Missing signing certificate'
+    # Build Tools 37 reports the signature scheme ("V2 Signer:"); older
+    # apksigner releases identify the same certificate as "Signer #1".
+    certificates = re.findall(r'^(?:V[0-9.]+ Signer:|Signer #1) certificate SHA-256 digest: ([0-9a-fA-F]{64})$',
+                              result, re.MULTILINE)
+    assert 'Number of signers: 1' in result.splitlines() and len(set(certificates)) == 1, 'Expected one signing certificate'
     subprocess.run([tools / 'zipalign', '-c', '4', apk], check=True)
     with apk.open('rb') as stream:
         print(apk.name, apk.stat().st_size, hashlib.file_digest(stream, 'sha256').hexdigest())
-    return certificate[1]
+    return certificates[0]
 
 
 def main():
