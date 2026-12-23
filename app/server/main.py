@@ -1093,8 +1093,8 @@ async def memory_view():
     from app.tool import memory_tool as mt
     from app.memory.long_term import LongTermMemory
     out: dict = {}
-    for label, path in (("memory_md", mt.MEMORY_FILE),
-                        ("user_md", mt.USER_FILE)):
+    for label, path in (("memory_md", mt._memory_file()),
+                        ("user_md", mt._user_file())):
         try:
             out[label] = {
                 "path": str(path),

@@ -100,3 +100,10 @@ def test_tools_and_memory(client, monkeypatch):
     assert closed
     names = {t['name'] for t in client.get('/tools').json()['tools']}
     assert {'memory', 'node_execute', 'python_execute', 'terminate'} <= names
+
+
+def test_workspace_memory_view(client, tmp_path, monkeypatch):
+    from app.tool.memory_tool import MemoryTool
+    monkeypatch.setenv('SHSCODE_WORKSPACE', str(tmp_path / 'switched'))
+    asyncio.run(MemoryTool().execute('write_memory', 'task number 819'))
+    assert client.get('/memory').json()['memory_md']['content'] == 'task number 819'
