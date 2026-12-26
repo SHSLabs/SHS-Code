@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/shslab-org/shs-code"><img src="https://img.shields.io/badge/repo-shs--code-blue?style=for-the-badge&logo=github" alt="repo" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="python >=3.11" />
-  <img src="https://img.shields.io/badge/version-4.4.0-00C853?style=for-the-badge" alt="version 4.4.0" />
+  <img src="https://img.shields.io/badge/version-4.4.1-00C853?style=for-the-badge" alt="version 4.4.1" />
   <img src="https://img.shields.io/badge/license-Modified%20MIT-lightgrey?style=for-the-badge" alt="license" />
   <img src="https://img.shields.io/badge/tests-868%20passing-brightgreen?style=for-the-badge" alt="tests" />
   <img src="https://img.shields.io/badge/team-103%20agents-ff6f00?style=for-the-badge" alt="team103" />
@@ -28,7 +28,7 @@
 > ### 🛡️ Attribution & Forks — Please Read
 > SHS-Code attributes its own commits to the **[SHS-Agent](https://github.com/SHS-Agent)** automation identity (§ SHS-Agent Identity). If you would prefer **not** to credit SHS-Agent in your commits/PRs, you are free to **fork SHS-Code and remove that attribution** from your fork — see [§ Fork & Customize](#-fork--customize). The license permits it; the choice is yours.
 
-**Code repository:** [github.com/shslab-org/shs-code](https://github.com/shslab-org/shs-code) · **Version:** `4.4.0` · **Python:** `>=3.11` · **Distribution:** `shscode` · **Import package:** `app` · **License:** Modified MIT (see `LICENSE`)
+**Code repository:** [github.com/shslab-org/shs-code](https://github.com/shslab-org/shs-code) · **Version:** `4.4.1` · **Python:** `>=3.11` · **Distribution:** `shscode` · **Import package:** `app` · **License:** Modified MIT (see `LICENSE`)
 
 ---
 
@@ -1987,7 +1987,7 @@ SHS-Code is released under a **Modified MIT License** — you are free to fork, 
 ---
 
 <p align="center">
-  <b>SHS-Code 4.4.0 — Persistent Autonomous AI Coding Agent · SHS Lab</b><br/>
+  <b>SHS-Code 4.4.1 — Persistent Autonomous AI Coding Agent · SHS Lab</b><br/>
   <em>Plan · Implement · Verify — with memory, tools, skills, MCP, Team103, streaming, GUI, and the SHS-Agent identity.</em>
 </p>
 
