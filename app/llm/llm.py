@@ -234,7 +234,10 @@ class UniversalClient:
         import aiohttp
         if self._session is None or self._session.closed:
             timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
-            self._session = aiohttp.ClientSession(timeout=timeout)
+            # trust_env=True honors standard HTTP(S)_PROXY env vars (aiohttp
+            # >=3.12 defaults it to False). Required on networks that route
+            # egress through a proxy; no behavioral change otherwise.
+            self._session = aiohttp.ClientSession(timeout=timeout, trust_env=True)
         return self._session
 
     async def cleanup(self) -> None:
