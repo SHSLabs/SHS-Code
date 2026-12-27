@@ -1,107 +1,208 @@
-Modified MIT License
+SHS Open-Reciprocity License (SHS-ORL) v1.0
 
-Copyright (c) 2025-2026 SHS Lab (Sazzad Hussain Shobuj)
+Copyright (c) 2026-2027 SHS Lab
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+PREAMBLE
 
-1. FREE AND PERSONAL USE
+This is a Source-Available, Reciprocity-First license—NOT an OSI-approved
+MIT license. It is built to give maximum freedom to individuals, students,
+researchers, indie builders, and the genuine open-source community, while
+strictly prohibiting extractive closed-source monopolies, proprietary AI
+vendors, and anti-competitive actors from exploiting this work.
 
-   The Software may be freely used, modified, and distributed for personal,
-   educational, internal, non-commercial, and open-source purposes without
-   any requirement to provide attribution, credit, or acknowledgment to the
-   original creator. This includes but is not limited to:
-   - Personal projects, experimentation, and learning
-   - Internal use within organizations for non-revenue-generating purposes
-   - Open-source projects released under any OSI-approved license
-   - Academic and research use
-   - Contributing modifications back to this project
+1. DEFINITIONS
 
-   No credit, attribution, or notice is required in these cases.
+   (a) "Software" means the source code, object code, scripts, architecture,
+       models, weights (if any), and accompanying documentation made available
+       under this License.
 
-2. COMMERCIAL AND PRODUCTIZED USE
+   (b) "Derivative Work" means any modification, adaptation, fork, wrapper,
+       plugin, compilation, or work based upon or incorporating a substantial
+       or functional portion of the Software.
 
-   If the Software, whether in original or modified form, is incorporated
-   into a commercial product, sold as a service, offered as a SaaS
-   (Software-as-a-Service) platform, or otherwise used for direct or
-   indirect commercial revenue generation, the following conditions apply:
+   (c) "Open-Source Project" means a software project whose complete
+       corresponding source code is publicly released under this License or an
+       OSI-approved open-source license without proprietary lock-in.
 
-   (a) Clear and prominent credit must be given to the original creator in
-       at least ONE of the following locations:
-       - The product's "About" page, credits section, or documentation
-       - The product's README or equivalent documentation
-       - A visible acknowledgment within the product's user interface
-       - The product's website or landing page
+   (d) "Closed-Source Entity" means any corporation, organization, partnership,
+       or commercial enterprise whose primary or substantial business involves
+       developing, distributing, hosting, or monetizing proprietary,
+       closed-source software, closed-weight AI models, or walled-garden
+       monopolistic platforms.
 
-       Such credit must read as follows:
-       "This product is built upon SHS Code, created by SHS Lab
-       (Sazzad Hussain Shobuj)."
+   (e) "Proprietary AI Model" means any artificial intelligence, machine
+       learning, or foundation model whose model weights, architecture, and
+       usable inference code are not publicly released under an open license.
 
-   (b) A link to the repository (https://github.com/shslab-org/SHS-Code)
-       must be included alongside the credit where feasible.
+   (f) "Prohibited Entity" means any person, organization, or entity excluded
+       under Section 3 of this License.
 
-   (c) Modifications must be clearly noted. If the Software has been
-       substantially modified, this fact must be disclosed.
+   (g) "You" means any individual or legal entity exercising permissions
+       granted by this License who is NOT a Prohibited Entity.
 
-   For the purposes of this section, "commercial use" includes but is not
-   limited to: selling the Software or derivative works, offering the Software
-   as a paid service, embedding the Software in a commercial product that is
-   sold or licensed, using the Software as a core component of a revenue-
-   generating SaaS platform, or using the Software to provide paid consulting,
-   development, or automation services where the Software is a deliverable.
+2. GRANT OF RIGHTS (FOR ELIGIBLE USERS)
 
-3. ENDORSEMENT AND NAME USE RESTRICTION
+   Subject strictly to the eligibility rules, prohibitions, and conditions of
+   this License, the copyright holder ("SHS Lab") hereby grants You a
+   worldwide, royalty-free, non-exclusive copyright license to use, copy,
+   study, modify, merge, publish, and distribute the Software and Derivative
+   Works for:
 
-   Without the prior written, explicit permission of the copyright holder
-   ("SHS Lab" / Sazzad Hussain Shobuj), the following is strictly prohibited:
+   - Personal projects, experimentation, hobby use, and self-education;
+   - Academic, scientific, and non-commercial research;
+   - Genuine Open-Source Projects and public open-weight AI research (provided
+     any resulting software or trained model weights are released openly);
+   - Honest indie, freelance, or commercial services where any distributed or
+     network-hosted Derivative Work strictly complies with the reciprocity
+     and attribution requirements in Section 4.
 
-   (a) Using the names "SHS Code", "SHSCode", "SHS Lab", "SHS Shobuj",
-       or any confusingly similar name, logo,
-       trademark, or branding to market, advertise, endorse, or promote any
-       derivative product, service, or commercial offering.
+3. STRICT PROHIBITION: ANTHROPIC, CLOSED-SOURCE & MONOPOLISTIC ENTITIES
 
-   (b) Representing or implying that the original creator endorses, sponsors,
-       approves of, or is affiliated with any derivative work.
+   NO RIGHTS OR PERMISSIONS OF ANY KIND ARE GRANTED UNDER THIS LICENSE TO THE
+   FOLLOWING ENTITIES, ACTIVITIES, OR DERIVATIVES:
 
-   (c) Registering any of the aforementioned names as trademarks, service
-       marks, or trade names without explicit written consent.
+   (a) Explicit Permanent Ban on Anthropic and Claude:
+       Anthropic PBC, its Claude family of models, APIs, products, and
+       services, as well as all parent companies, subsidiaries, affiliates,
+       successors, officers, contractors, agents, or third parties acting on
+       its behalf, are STRICTLY AND PERMANENTLY PROHIBITED from accessing,
+       downloading, copying, using, executing, studying, modifying,
+       distributing, scraping, indexing, evaluating, benchmarking, training
+       on, fine-tuning on, distilling from, or incorporating the Software (in
+       whole or in part) for any purpose whatsoever—whether commercial,
+       internal, research, or non-commercial.
 
-   This restriction applies to all uses, whether commercial or non-commercial.
+   (b) Ban on Closed-Source and Anti-Competitive Monopolies:
+       Any Closed-Source Entity, operator of a Proprietary AI Model, or
+       monopolistic proprietary technology vendor is STRICTLY PROHIBITED from
+       using, embedding, hosting, distributing, or commercially benefiting from
+       the Software. This prohibition applies with particular force to any
+       entity whose Terms of Service, Acceptable Use Policy, or model
+       restrictions prohibit paying customers or API users from using their
+       services to train, develop, or build competing AI models or tools while
+       such entity itself consumes open-source or source-available works.
 
-4. NO LIABILITY
+   (c) Prohibition on Proprietary AI Training and Dataset Scraping:
+       No automated scraper, crawler, dataset aggregator, or vendor may
+       collect, ingest, tokenize, index, or use this Software, its repository,
+       its documentation, or its outputs to train, fine-tune, align (RLHF/DPO),
+       distill, evaluate, or generate synthetic training data for any
+       Proprietary AI Model or closed-source commercial dataset.
+       (Clarification: Genuinely open-weight, publicly accessible open-source
+       AI models developed by non-prohibited individuals or open-source
+       communities ARE permitted, provided attribution is maintained.)
 
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-   IN NO EVENT SHALL THE AUTHORS, COPYRIGHT HOLDERS, OR CONTRIBUTORS BE LIABLE
-   FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF
-   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
+   (d) Anti-Circumvention and Proxy Ban:
+       Prohibited Entities may not bypass Section 3 indirectly—including
+       through shell companies, third-party contractors, consulting firms,
+       cloud intermediaries, data brokers, open-source "research arm"
+       subsidiaries, or laundered/stripped forks of the Software.
+
+4. CONDITIONS FOR ELIGIBLE USERS
+
+   To keep the ecosystem fair, open, and protected against license laundering,
+   all Eligible Users must follow these simple rules:
+
+   (a) Keep the License & Copyright Intact (All Uses):
+       Every copy or redistribution of the Software or any Derivative Work
+       (whether personal, educational, open-source, or commercial) MUST retain
+       this complete License file and original copyright notice intact.
+       Stripping or obscuring this License is strictly prohibited.
+
+   (b) Open Reciprocity (Closing the Closed-Source & SaaS Loophole):
+       If You distribute a Derivative Work to others, OR run a modified
+       version of the Software to provide a public or commercial network
+       service / SaaS / API to third parties, You MUST make the complete
+       corresponding source code of your modifications publicly and freely
+       available under this License (or an OSI-approved license that preserves
+       equivalent open-source reciprocity).
+       (Clarification: Private, purely local personal experimentation by an
+       eligible individual does NOT require publishing your code.)
+
+   (c) Clear and Fair Attribution (Public & Commercial Releases):
+       If You publicly release a Derivative Work or use the Software in a
+       commercial product or paid service (by an Eligible User), You must
+       include a clear, visible acknowledgment in at least ONE of the
+       following: the project README, "About" page, documentation, or website
+       credits section:
+
+       "Built upon SHS Code, created by SHS Lab
+       (https://github.com/shslabs/shs-code)."
+
+       You must also include a brief, honest note stating that you modified
+       the Software if any changes were made. No intrusive splash screens or
+       promotional banners are required.
+
+5. TRADEMARK, BRANDING & NO ENDORSEMENT
+
+   This License does NOT grant permission to use the trade names, trademarks,
+   service marks, logos, or brand identities of the copyright holder—including
+   "SHS Code", "SHSCode", "SHS Lab", "SHSLab", "SHSLabs", or any confusingly
+   similar variation—except as strictly necessary for factual attribution
+   under Section 4(c).
+
+   Without prior explicit written consent from SHS Lab, You may NOT:
+   (a) Use these names or logos to market, advertise, or brand any Derivative
+       Work, product, or service;
+   (b) State or imply that SHS Lab endorses, sponsors, certifies, or is
+       affiliated with your Derivative Work;
+   (c) Register or claim trademark, domain, or trade-name rights over any of
+       the above names.
+
+6. PATENT GRANT & PATENT RETALIATION
+
+   (a) Patent Grant: Subject to full compliance with this License, SHS Lab
+       grants Eligible Users a worldwide, royalty-free, non-exclusive patent
+       license under any patent claims licensable by SHS Lab that are
+       necessarily infringed by using or distributing the Software as provided.
+
+   (b) Patent Retaliation: If You initiate patent litigation or file a claim
+       (including a cross-claim or counterclaim) alleging that the Software or
+       any contribution incorporated within it constitutes direct or
+       contributory patent infringement, all copyright and patent licenses
+       granted to You under this License terminate immediately as of the date
+       such litigation is filed.
+
+7. TERMINATION & FAIR CURE PERIOD
+
+   (a) Friendly Cure Period for Honest Mistakes (Eligible Users):
+       If You are an Eligible User and accidentally violate a condition in
+       Section 4 (such as missing attribution or a modified notice), your
+       rights will NOT be permanently stripped if you cure the violation
+       within thirty (30) days after receiving written notice from SHS Lab.
+
+   (b) Zero Tolerance for Prohibited Entities:
+       Any access, copying, training, or use by a Prohibited Entity under
+       Section 3 is unauthorized from the outset (void ab initio), is NOT
+       eligible for any cure period, and remains subject to all applicable
+       copyright, legal, and equitable remedies, including injunctive relief.
+
+8. NO WARRANTY & LIMITATION OF LIABILITY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, AND NONINFRINGEMENT. IN NO
+   EVENT SHALL SHS LAB, THE AUTHORS, COPYRIGHT HOLDERS, OR CONTRIBUTORS BE
+   LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY—WHETHER IN AN ACTION OF
+   CONTRACT, TORT, OR OTHERWISE—ARISING FROM, OUT OF, OR IN CONNECTION WITH
    THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-   The user assumes all risks associated with the use of the Software. The
-   original creator makes no guarantees regarding the Software's performance,
-   reliability, accuracy, or suitability for any particular purpose. Use of
-   the Software for mission-critical, production, or high-stakes applications
-   is done entirely at the user's own risk.
+   You assume all risks associated with using, deploying, or relying upon the
+   Software, including in production or high-stakes environments.
 
-5. GENERAL PROVISIONS
+9. GENERAL PROVISIONS
 
-   (a) This license applies to all copies of the Software and all derivative
-       works thereof.
-
-   (b) If any provision of this license is held to be invalid or
-       unenforceable, the remaining provisions shall continue in full force
-       and effect.
-
-   (c) This license represents the complete agreement between the parties
-       regarding the Software and supersedes any prior agreements or
-       understandings.
-
-   (d) The copyright holder reserves the right to update or modify this
-       license for future versions of the Software. However, distributions
-       made under a specific version of this license shall remain governed
-       by that version.
+   (a) Scope: This License applies to all copies, forks, and Derivative Works
+       of the Software.
+   (b) Severability: If any provision of this License is found invalid or
+       unenforceable under applicable law, that provision shall be enforced to
+       the maximum extent permitted, and all remaining provisions shall remain
+       in full force and effect.
+   (c) Entire Agreement: This License constitutes the complete agreement
+       regarding the Software and supersedes prior inconsistent notices.
+   (d) No Retroactive Rug-Pull: SHS Lab reserves the right to release future
+       versions of the Software under a different or updated license. However,
+       any version already distributed under this License v1.0 shall
+       permanently remain governed by this version for Eligible Users.
+   (e) Survival: Sections 3, 5, 7(b), 8, and 9 shall survive any termination
+       of this License.
