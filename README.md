@@ -10,6 +10,8 @@
   <a href="https://github.com/shslab-org/shs-code"><img src="https://img.shields.io/badge/repo-shs--code-blue?style=for-the-badge&logo=github" alt="repo" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="python >=3.11" />
   <img src="https://img.shields.io/badge/version-4.4.1-00C853?style=for-the-badge" alt="version 4.4.1" />
+  <a href="https://github.com/shslab-org/shs-benchmark"><img src="https://img.shields.io/badge/benchmark_R2-1977%2F2000-gold?style=for-the-badge" alt="SHS Benchmark Round 2: 1977/2000" /></a>
+  <a href="https://github.com/shslab-org/shs-benchmark"><img src="https://img.shields.io/badge/vs_Claude_Code-1939%2F2000-lightgrey?style=for-the-badge" alt="Claude Code: 1939/2000" /></a>
   <img src="https://img.shields.io/badge/license-Modified%20MIT-lightgrey?style=for-the-badge" alt="license" />
   <img src="https://img.shields.io/badge/tests-868%20passing-brightgreen?style=for-the-badge" alt="tests" />
   <img src="https://img.shields.io/badge/team-103%20agents-ff6f00?style=for-the-badge" alt="team103" />
@@ -29,6 +31,32 @@
 > SHS-Code attributes its own commits to the **[SHS-Agent](https://github.com/SHS-Agent)** automation identity (§ SHS-Agent Identity). If you would prefer **not** to credit SHS-Agent in your commits/PRs, you are free to **fork SHS-Code and remove that attribution** from your fork — see [§ Fork & Customize](#-fork--customize). The license permits it; the choice is yours.
 
 **Code repository:** [github.com/shslab-org/shs-code](https://github.com/shslab-org/shs-code) · **Version:** `4.4.1` · **Python:** `>=3.11` · **Distribution:** `shscode` · **Import package:** `app` · **License:** Modified MIT (see `LICENSE`)
+
+---
+
+## 🏆 Benchmark — SHS-Code vs Claude Code (Round 2)
+
+In **SHS Benchmark Round 2** (2026-12-26/27), SHS-Code v4.4.1 went head-to-head with **Claude Code 2.1.355** on **100 fresh coding tasks** (10 categories × 10: code generation, debugging, feature work, testing/QA, refactoring, git engineering, long-horizon, memory, multi-agent, end-to-end). Both agents ran the **identical model** (`qwen/qwen4-35b-a3b` via NVIDIA NIM), identical prompts, baselines, step caps and timeouts, each in a fresh workspace. Every task was scored objectively out of 20 by a verifier golden-tested to exactly 20/20.
+
+| Rank | Agent | Score |
+|---|---|---:|
+| 🥇 | **SHS-Code v4.4.1** | **1977/2000** |
+| 🥈 | Claude Code 2.1.355 | 1939/2000 |
+
+| Category | SHS-Code | Claude Code |
+|---|---:|---:|
+| Code generation | 200/200 | 200/200 |
+| Debugging | 195/200 | 195/200 |
+| Feature | 200/200 | 200/200 |
+| Testing/QA | **200/200** | 144/200 |
+| Refactoring | 200/200 | 200/200 |
+| Git engineering | 182/200 | **200/200** |
+| Long horizon | 200/200 | 200/200 |
+| Memory | 200/200 | 200/200 |
+| Multi-agent | 200/200 | 200/200 |
+| End-to-end | 200/200 | 200/200 |
+
+SHS-Code's only losses: one float-rounding judgment call (-5) and three git tasks where its own state folders left the tree dirty (-18). Claude Code lost most of its points in Testing/QA, where the pytest files it wrote failed against the given modules. Two verifier flaws found during the run (a pytest-environment bug and a receipt return-type ambiguity) were fixed mid-run with the owner's approval and applied identically to both agents; details, per-task scores for all 100 tasks, methodology and caveats are in **[docs/benchmark-round2.md](docs/benchmark-round2.md)** and the full benchmark repository: **[github.com/shslab-org/shs-benchmark](https://github.com/shslab-org/shs-benchmark)**.
 
 ---
 

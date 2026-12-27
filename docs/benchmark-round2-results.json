@@ -1,0 +1,43 @@
+{
+  "benchmark": "SHS Benchmark Round 2",
+  "date": "2026-12-27",
+  "model": "qwen/qwen4-35b-a3b via NVIDIA NIM (same model, same key, ~40 RPM)",
+  "tasks_per_agent": 100,
+  "max_points_per_agent": 2000,
+  "agents": {
+    "shs-code": {
+      "name": "SHS-Code v4.4.1",
+      "total": 1977,
+      "categories": {
+        "c01_code_generation": 200,
+        "c02_debugging": 195,
+        "c03_feature": 200,
+        "c04_testing_qa": 200,
+        "c05_refactoring": 200,
+        "c06_git_engineering": 182,
+        "c07_long_horizon": 200,
+        "c08_memory": 200,
+        "c09_multi_agent": 200,
+        "c10_e2e": 200
+      },
+      "total_agent_seconds": 19417
+    },
+    "claude-code": {
+      "name": "Claude Code 2.1.355",
+      "total": 1939,
+      "categories": {
+        "c01_code_generation": 200,
+        "c02_debugging": 195,
+        "c03_feature": 200,
+        "c04_testing_qa": 144,
+        "c05_refactoring": 200,
+        "c06_git_engineering": 200,
+        "c07_long_horizon": 200,
+        "c08_memory": 200,
+        "c09_multi_agent": 200,
+        "c10_e2e": 200
+      },
+      "total_agent_seconds": 3331
+    }
+  }
+}

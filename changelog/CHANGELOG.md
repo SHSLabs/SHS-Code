@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ---
 
+## [4.4.1] — 2026-12-27
+
+### Benchmark Round 2 win + proxy/model defaults
+
+- **SHS Benchmark Round 2 winner**: SHS-Code v4.4.1 scored **1977/2000**
+  against Claude Code 2.1.355 (**1939/2000**) on 100 fresh tasks, both
+  agents on the identical `qwen/qwen4-35b-a3b` model via NVIDIA NIM.
+  Full report: `docs/benchmark-round2.md` and
+  https://github.com/shslab-org/shs-benchmark
+- **Version bump to 4.4.1** across README, package metadata and config.
+- **Proxy support**: HTTP(S)_PROXY environment is honored via aiohttp
+  `trust_env`, so SHS-Code works behind egress proxies.
+- **Default model** points at `qwen/qwen4-35b-a3b` on NVIDIA NIM.
+- Changelog moved into the `changelog/` folder.
+
+---
+
 ## [4.4.0] — 2026-10-04
 
 ### SHS-Agent identity migration — real GitHub contributor recognition
