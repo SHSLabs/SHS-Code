@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   against Claude Code 2.1.355 (**1939/2000**) on 100 fresh tasks, both
   agents on the identical `qwen/qwen4-35b-a3b` model via NVIDIA NIM.
   Full report: `docs/benchmark-round2.md` and
-  https://github.com/shslab-org/shs-benchmark
+  https://github.com/SHSLabs/shs-benchmark
 - **Version bump to 4.4.1** across README, package metadata and config.
 - **Proxy support**: HTTP(S)_PROXY environment is honored via aiohttp
   `trust_env`, so SHS-Code works behind egress proxies.
