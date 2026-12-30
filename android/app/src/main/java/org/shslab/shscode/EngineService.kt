@@ -28,22 +28,38 @@ internal data class EngineState(
     val lines: List<Line> = emptyList(), val delta: String = "", val prompts: List<JSONObject> = emptyList(),
     val sessions: List<JSONObject> = emptyList(), val terminal: AnnotatedString = AnnotatedString(""), val test: String = "",
     val program: String = "", val programOutput: AnnotatedString = AnnotatedString(""), val programRunning: Boolean = false,
-    val programs: List<String> = emptyList(),
-    val selectedModel: String = "", val selectedProvider: String = "",
+    val programs: List<String> = emptyList(), val providers: List<String> = emptyList(),
+    val selectedModel: String = "", val selectedProvider: String = "", val thinkingLevel: String = "default",
+    val activity: List<String> = emptyList(),
     val commands: List<String> = emptyList(), val console: List<Line> = emptyList(), val consoleExit: Int = 0,
     val panel: String = "", val report: String = "", val step: Int = 0,
 ) {
     fun event(msg: JSONObject): EngineState {
         val text = msg.optString("text")
+        val event = msg.getString("event")
         fun add(role: String, body: String) = copy(lines = lines + Line(role, body))
-        return when (msg.getString("event")) {
+        fun activityLabel(): String = when (event) {
+            "browser_provider" -> "Browser • ${msg.optString("selected", msg.optString("requested"))}"
+            "browser_navigation" -> "Browser • opened ${msg.optString("url")}"
+            "browser_screenshot" -> "Browser • screenshot captured"
+            "browser_error" -> "Browser • ${msg.optString("error", "error")}"
+            "browser_end" -> "Browser • finished"
+            "llm_start" -> "Thinking • ${msg.optString("model")}"
+            "llm_end" -> "Thinking • response received"
+            "rate_limit_wait" -> "Provider • waiting for rate limit"
+            else -> "${event.replace('_', ' ')}${msg.optString("tool").takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}"
+        }
+        return when (event) {
             "ready" -> copy(ready = true, status = "Ready", progress = null,
                 commands = msg.getJSONArray("commands").let { list -> List(list.length()) { list.getString(it) } },
                 selectedModel = msg.optJSONObject("selection")?.optString("model").orEmpty(),
                 selectedProvider = msg.optJSONObject("selection")?.optString("provider").orEmpty(),
+                thinkingLevel = msg.optJSONObject("selection")?.optString("thinking", "default") ?: "default",
+                providers = msg.optJSONArray("providers")?.let { list -> List(list.length()) { list.getString(it) } } ?: emptyList(),
                 programs = msg.getJSONArray("programs").let { list -> List(list.length()) { list.getString(it) } })
             "selection" -> copy(selectedModel = msg.getJSONObject("selection").getString("model"),
-                selectedProvider = msg.getJSONObject("selection").getString("provider"))
+                selectedProvider = msg.getJSONObject("selection").getString("provider"),
+                thinkingLevel = msg.getJSONObject("selection").optString("thinking", thinkingLevel))
             "error" -> copy(error = text)
             "tested" -> copy(test = text)
             "idle" -> copy(busy = false, prompts = emptyList(), delta = "", step = 0)
@@ -65,6 +81,9 @@ internal data class EngineState(
             "prompt" -> copy(prompts = prompts + msg)
             "dismiss" -> copy(prompts = prompts.filterNot { it.optString("id") == msg.optString("id") })
             "llm_delta" -> copy(delta = delta + text)
+            "browser_provider", "browser_action", "browser_navigation", "browser_click", "browser_type",
+            "browser_screenshot", "browser_error", "browser_end", "llm_start", "llm_end",
+            "rate_limit_wait", "rate_limit_resume" -> copy(activity = (activity + activityLabel()).takeLast(24))
             "step_start" -> copy(step = msg.getInt("step"))
             "tool_start" -> copy(lines = lines + listOfNotNull(delta.takeIf { it.isNotBlank() }?.let { Line("SHS Code", it) },
                 Line("Tool • ${msg.optString("tool")}", msg.optString("args_preview"))), delta = "")

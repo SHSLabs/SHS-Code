@@ -137,8 +137,10 @@ class Bridge:
     async def send_text(self, text):
         frame = json.loads(text)
         event = frame.pop('event', None)
-        if event in ('llm_delta', 'tool_start', 'tool_end', 'tool_error', 'step_start',
-                     'checkpoint', 'rate_limit_wait', 'agent_start', 'task_start', 'plan_created'):
+        if event in ('llm_delta', 'llm_start', 'llm_end', 'tool_start', 'tool_end', 'tool_error', 'step_start',
+                     'checkpoint', 'rate_limit_wait', 'rate_limit_resume', 'agent_start', 'task_start',
+                     'plan_created', 'browser_provider', 'browser_action', 'browser_navigation',
+                     'browser_click', 'browser_type', 'browser_screenshot', 'browser_error', 'browser_end'):
             self.send(event, **frame)
 
     async def prompt(self, kind, text, timeout):
@@ -173,34 +175,65 @@ class Bridge:
                           SHSCODE_MAX_STEPS=str(data['steps']), SHSCODE_REDACT='true',
                           SHSCODE_API_KEY=data.get('serverKey') or secrets.token_urlsafe(32),
                           SHSCODE_ALLOWED_ORIGINS='http://127.0.0.1:8765')
+        os.environ.update(SHSCODE_MOBILE_THINKING='default', SHSCODE_MOBILE_THINKING_SUPPORT='')
         self.secrets += (os.environ['SHSCODE_API_KEY'],)
         if data.get('fernet'):
             os.environ['SHSCODE_FERNET_KEY'] = data['fernet']
         if data['provider'] == 'bedrock':
             os.environ.update(AWS_ACCESS_KEY_ID=data['access'], AWS_SECRET_ACCESS_KEY=key,
                               AWS_DEFAULT_REGION=data.get('region') or 'us-east-1')
-        if data.get('selection'):
-            # Only the provider reference and model cross back to Android.
-            # Restore a named provider from its registry, never by transferring
-            # the original account's key to a different endpoint.
-            from app.config import Config
-            from app.providers import get_providers
-            cfg = Config.get()
-            choice = data['selection']
+        from app.config import Config
+        cfg = Config.get()
+        self.connection = cfg.llm.model_copy(deep=True)
+        if choice := data.get('selection'):
             candidate = cfg.llm_candidate(provider=choice['provider'])
-            if choice.get('registry') and not get_providers().provider_overlay(choice['registry'], candidate):
-                raise ValueError('The selected CLI provider is unavailable. Save your connection in Settings to reset it.')
+            if choice.get('registry'):
+                from app.providers import get_providers
+                if not get_providers().provider_overlay(choice['registry'], candidate):
+                    raise ValueError('The selected CLI provider is unavailable. Save your connection in Settings to reset it.')
             candidate.llm.model = choice['model']
+            candidate.llm.thinking_level = choice.get('thinking', 'default')
+            candidate.llm.check_thinking()
             cfg._data.llm = candidate.llm
-            self.apply_selection(candidate.llm, choice.get('registry', ''))
+        self.apply_selection(cfg.llm)
 
-    def apply_selection(self, llm, registry):
-        self.selection = {'provider': llm.provider, 'model': llm.model, 'registry': registry}
+    def profiles(self):
+        from app.providers import get_providers
+        return [{'name': '', 'provider': self.connection.provider, 'models': [self.connection.model]}] + [
+            {'name': p['name'], 'models': list(dict.fromkeys([p['model'], *p.get('models', [])]))}
+            for p in get_providers().list(masked=True) if p.get('enabled')]
+
+    def apply_selection(self, llm):
+        self.selection = {'provider': llm.provider, 'model': llm.model, 'registry': llm.profile_id or ''}
+        if llm.thinking_level != 'default':
+            self.selection['thinking'] = llm.thinking_level
         key = llm.api_key or ''
-        if key and key not in self.secrets:
-            self.secrets += (key,)
+        for value in (key, *llm.extra_api_keys):
+            if value and value not in self.secrets:
+                self.secrets += (value,)
         os.environ.update(SHSCODE_MOBILE_PROVIDER=llm.provider, SHSCODE_MOBILE_URL=llm.base_url or '',
+                          SHSCODE_MOBILE_THINKING=llm.thinking_level,
+                          SHSCODE_MOBILE_THINKING_SUPPORT=str(llm.thinking_support),
                           LLM_API_KEY=key, LLM_MODEL_OVERRIDE=llm.model)
+
+    async def switch_model(self, req):
+        from app.config import Config
+        cfg = Config.get()
+        if req['registry']:
+            candidate = cfg.llm_candidate(profile_id=req['registry'])
+        else:
+            candidate = cfg.llm_candidate()
+            candidate.llm = self.connection.model_copy(deep=True)
+        model = req['model'].strip()
+        if not model or '\x00' in model:
+            raise ValueError('Enter a model name.')
+        candidate.llm.model = model
+        candidate.llm.thinking_level = req['thinking']
+        candidate.llm.check_thinking()
+        agent = await self.select_agent(req.get('session', ''))
+        await agent.llm.switch(candidate=candidate, persist=False)
+        self.apply_selection(candidate.llm)
+        self.send('selection', selection=self.selection)
 
     async def select_agent(self, sid, specialist=None):
         from app.agent.shscode import SHSCode
@@ -453,7 +486,14 @@ class Bridge:
         from app.server import main as api
         from app.cli import SLASH_COMMANDS
         async with api._lifespan(api.app):
-            self.send('ready', programs=list(PROGRAMS), commands=SLASH_COMMANDS, selection=self.selection)
+            from app.config import Config
+            from app.providers import get_providers
+            active = Config.get().llm
+            if not self.selection:
+                self.apply_selection(active, active.profile_id or '')
+            provider_names = sorted({active.provider, *(p['name'] for p in get_providers().list(masked=True))})
+            self.send('ready', programs=list(PROGRAMS), commands=SLASH_COMMANDS,
+                      selection=self.selection, providers=provider_names)
             try:
                 while line := await reader.readline():
                     try:

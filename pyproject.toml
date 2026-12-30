@@ -73,6 +73,9 @@ gmail = ["google-api-python-client>=2.100", "google-auth-httplib2>=0.1"]
 # Matrix
 matrix = ["matrix-nio>=0.22"]
 
+# Native desktop GUI packaging
+ desktop = ["pyinstaller>=6.10,<7", "pywebview>=5.3,<7"]
+
 # Companion apps
 companion = ["pystray>=0.19", "rumps>=0.2"]
 

@@ -77,7 +77,7 @@ SLASH_COMMANDS = [
     "/github", "/team103",
     # Phase 2 (spec §40-§43, §28, §33, §36, §37)
     "/plan", "/usage", "/project", "/env", "/mode", "/profile",
-    "/rollback", "/verify",
+    "/rollback", "/verify", "/workspace", "/visual", "/permissions",
     # Stabilization pass: previously-advertised commands that did not exist
     "/undo", "/retry", "/browser",
     "/memory", "/remember", "/forget", "/tasks_bg", "/settings", "/?", "/quit",
@@ -217,6 +217,8 @@ def _make_activity_printer(skin: dict, enabled: bool = True):
 
     def printer(kind: str, data: dict) -> None:
         try:
+            if not getattr(printer, "activity_enabled", enabled):
+                return
             if kind == "llm_start":
                 state["stream_text"] = ""   # new message begins
             if kind == "llm_delta":

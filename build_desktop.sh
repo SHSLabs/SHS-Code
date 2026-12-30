@@ -4,6 +4,8 @@
 # Compiles the GUI into a standalone executable for Linux, macOS, or Windows.
 # Usage:
 #   bash build_desktop.sh              # auto-detect current platform
+#   bash build_desktop.sh --gui        # package the full native /gui window (install .[desktop])
+#   bash build_desktop.sh --gui --dry-run
 #   bash build_desktop.sh --flet       # build Flet GUI (default)
 #   bash build_desktop.sh --cli        # build CLI only (PyInstaller, no GUI)
 #   bash build_desktop.sh --onedir     # one-folder output (faster cold start)
@@ -13,14 +15,27 @@ set -euo pipefail
 VERSION="4.0.0"
 MODE="flet"
 BUNDLE="onefile"
+NATIVE_TARGET=""
+DRY_RUN="false"
 
 for arg in "$@"; do
   case "$arg" in
-    --cli)     MODE="cli" ;;
-    --flet)    MODE="flet" ;;
-    --onedir)  BUNDLE="onedir" ;;
+    --cli)       MODE="cli" ;;
+    --flet)      MODE="flet" ;;
+    --gui)       NATIVE_TARGET="gui" ;;
+    --native)    NATIVE_TARGET="gui" ;;
+    --companion) NATIVE_TARGET="windows-hub" ;;
+    --dry-run)   DRY_RUN="true" ;;
+    --onedir)    BUNDLE="onedir" ;;
   esac
 done
+
+if [[ -n "$NATIVE_TARGET" || "$DRY_RUN" == "true" ]]; then
+  NATIVE_ARGS=(--target "${NATIVE_TARGET:-gui}")
+  [[ "$BUNDLE" == "onedir" ]] && NATIVE_ARGS+=(--onedir)
+  [[ "$DRY_RUN" == "true" ]] && NATIVE_ARGS+=(--dry-run)
+  exec python3 "desktop/packaging.py" "${NATIVE_ARGS[@]}"
+fi
 
 # ── detect OS ────────────────────────────────────────────────────────────────
 OS="linux"

@@ -709,6 +709,9 @@ class Config:
         if mobile := env.getenv('MOBILE_PROVIDER'):
             cfg.llm.clear_profile()
             cfg.llm.provider = mobile
+            cfg.llm.thinking_level = os.getenv('SHSCODE_MOBILE_THINKING', 'default')
+            cfg.llm.thinking_support = {'True': True, 'False': False}.get(os.getenv('SHSCODE_MOBILE_THINKING_SUPPORT'))
+            cfg.llm.check_thinking()
             cfg.workspace_dir = str(env.workspace_dir())
             cfg.llm.base_url = os.environ.get('SHSCODE_MOBILE_URL') or None
             cfg.llm.api_key = os.environ.get('LLM_API_KEY') or None
