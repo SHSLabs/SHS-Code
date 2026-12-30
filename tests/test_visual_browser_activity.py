@@ -129,7 +129,35 @@ async def test_obscura_is_attempted_before_playwright_fallback(monkeypatch):
     assert provider_events[-1]["requested"] == "obscura"
     assert provider_events[-1]["selected"] == "playwright"
     assert provider_events[-1]["fallback"] is True
-    assert len(starts) == 2
+    assert len(starts) == 1
+    assert len(chromium.launches) == 1
+    await tool.cleanup()
+    assert tool._playwright is None
+
+
+async def test_default_fallback_can_use_real_chromium(monkeypatch):
+    pw = pytest.importorskip('playwright.async_api')
+    from app.tool.browser_use_tool import BrowserUseTool
+
+    tool = BrowserUseTool()
+    monkeypatch.setattr(tool, '_settings', lambda: {})
+    for key in ('BROWSER_PROVIDER', 'BROWSER_FALLBACK', 'OBSCURA_WS', 'OBSCURA_EXECUTABLE', 'PLAYWRIGHT_WS'):
+        monkeypatch.delenv('SHSCODE_' + key, raising=False)
+    try:
+        try:
+            await tool._ensure_browser()
+        except pw.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip('Chromium not installed')
+            raise
+        assert tool._provider == 'playwright'
+        await tool._page.set_content('<title>Local</title><input id="field">')
+        await tool.execute('type', selector='#field', text='fixture')
+        assert await tool._page.input_value('#field') == 'fixture'
+        assert (await tool.execute('screenshot')).base64_image
+    finally:
+        await tool.cleanup()
+    assert tool._browser is tool._playwright is tool._page is None
 
 
 def test_gui_has_live_browser_character_and_fallback_contract():

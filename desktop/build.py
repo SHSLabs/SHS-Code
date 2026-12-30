@@ -7,6 +7,7 @@ build.
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import shlex
 from pathlib import Path
@@ -52,8 +53,10 @@ def build_command(target: str = "gui", target_platform: str | None = None,
         "--distpath", str(RELEASE),
         "--workpath", str(ROOT / "build" / "_pyinstaller" / target),
         "--specpath", str(ROOT / "build"),
-        "--add-data", f"{ROOT / 'app'}{__import__('os').pathsep}app",
-        "--collect-all", "tenacity",
+        "--paths", str(ROOT),
+        "--add-data", f"{ROOT / 'LICENSE'}{os.pathsep}.",
+        "--collect-data", "app",
+        "--collect-submodules", "app",
         "--collect-all", "pydantic",
     ]
     if target in {"gui", "flet", "macos-menubar", "windows-hub"}:

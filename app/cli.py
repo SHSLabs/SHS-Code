@@ -444,6 +444,9 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
             "    /checkpoint        — force a persistent checkpoint now\n"
             "    /history           — recent journal events\n"
             "    /files             — files changed by current/last task\n"
+            "    /workspace         — working directory, workspace and recent task files\n"
+            "    /visual [task]     — browser settings or start a browser task\n"
+            "    /permissions       — active tool policy and blocked tools\n"
             "  Model & Providers\n"
             "    /model [name]      — show/switch model (context preserved!)\n"
             "    /models            — available models\n"
@@ -1066,6 +1069,34 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
             return f"Skill error: {e}"
 
     # ------------------------------------------------------------------ tools
+    if command == "/workspace":
+        from app.config import Config
+        files = await _handle_slash('/files', agent, session_id, task_queue, runtime)
+        return f"Project: {Path.cwd()}\nWorkspace: {Config.get().workspace_dir}\n{files}"
+
+    if command == "/visual":
+        if arg:
+            return f"SPAWN_PROMPT:Use the browser tool for this task: {arg}"
+        from app.config import Config
+        browser = Config.get().browser
+        requested = os.getenv('SHSCODE_BROWSER_PROVIDER') or browser.provider
+        fallback = os.getenv('SHSCODE_BROWSER_FALLBACK') or browser.fallback_provider
+        return f"Browser preference: {requested}; fallback: {fallback}. Usage: /visual <task>"
+
+    if command == "/permissions":
+        from app.permissions.gate import PermissionDenied
+        if not agent or not hasattr(agent, 'gate'):
+            return 'No agent active.'
+        gate = agent.gate
+        lines = [f"Permission mode: {gate.mode.value} (tool defaults; arguments can restrict access)"]
+        for name in sorted(agent.tools._tools):
+            try:
+                policy = gate.check_tool(name, {}).value
+            except PermissionDenied:
+                policy = 'deny'
+            lines.append(f"  {name}: {policy}")
+        return '\n'.join(lines)
+
     if command == "/tools":
         if agent and hasattr(agent, "tools"):
             names = list(agent.tools._tools.keys())

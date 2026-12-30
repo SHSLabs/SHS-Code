@@ -13,6 +13,8 @@ def gui(tmp_workspace, monkeypatch):
     monkeypatch.setattr(Config, '_instance', None)
     from app.db.session import SessionDB
     from app.llm.llm import LLM
+    from app.providers import ProviderRegistry
+    monkeypatch.setattr('app.providers._registry', ProviderRegistry(tmp_workspace / 'providers.json'))
     from app.schema import Function, Message, ToolCall, ToolResult
     from app.tool.bash import Bash
     from app.server import main
@@ -82,6 +84,23 @@ def test_project_scope_and_artifacts(client, tmp_workspace):
                                   'task_id': data['tasks'][0]['task_id']}]
     Path('beta').mkdir()
     assert client.get('/workspace/overview?project=beta').json() == {'tasks': [], 'artifacts': []}
+
+
+def test_repeated_artifact_links_are_request_scoped(client, gui, monkeypatch):
+    from app.state import Journal
+    from unittest.mock import Mock
+
+    path = Path('alpha/artifacts/result.txt')
+    journal = Journal.get()
+    latest = asyncio.run(journal.task_start('Revise report'))
+    asyncio.run(journal.record_file_change(latest, str(path)))
+    resolve = Mock(wraps=gui._workspace_path)
+    monkeypatch.setattr(gui, '_workspace_path', resolve)
+    data = client.get('/workspace/overview?project=alpha').json()
+    assert len(data['tasks']) == 2 and data['artifacts'][0]['task_id'] == latest
+    assert sum(call.args[0] == path.absolute() for call in resolve.call_args_list) == 1
+    path.unlink()
+    assert client.get('/workspace/overview?project=alpha').json() == {'tasks': [], 'artifacts': []}
 
 
 def test_capabilities(client, gui, monkeypatch):
@@ -183,6 +202,22 @@ def test_gui_browser(gui):
             page.goto(f'http://127.0.0.1:{sock.getsockname()[1]}/gui')
             def button(text):
                 return page.get_by_role('button', name=text, exact=True)
+            page.click('[data-panel=providers]')
+            page.fill('#provider-name', 'local-fixture')
+            page.fill('#provider-base', 'http://127.0.0.1:9999/v1')
+            page.fill('#provider-model', 'model-a')
+            page.uncheck('#provider-enabled')
+            page.select_option('#provider-thinking', 'true')
+            page.fill('#provider-context', '8192')
+            button('Save provider').click()
+            page.locator('#provider-list').get_by_text('Edit').click()
+            assert not page.is_checked('#provider-enabled')
+            page.select_option('#provider-thinking', '')
+            page.fill('#provider-context', '')
+            with page.expect_response(lambda r: r.request.method == 'PUT' and r.url.endswith('/providers/local-fixture')) as response:
+                button('Save provider').click()
+            profile = response.value.json()['provider']
+            assert not profile['enabled'] and profile['thinking_support'] is None and profile['context_limit'] is None
             page.click('[data-panel=workspace]')
             page.select_option('#ws-project', 'alpha')
             button('Visual tasks').click()

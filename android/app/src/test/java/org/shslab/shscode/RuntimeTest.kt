@@ -182,7 +182,11 @@ class RuntimeTest {
         val state = EngineState().event(ready)
         assertEquals("/model", state.commands.single())
         assertEquals("custom", state.selectedModel)
-        val next = state.event(json("event" to "selection", "selection" to selection.put("model", "other")))
+        val thinking = state.event(json("event" to "selection", "selection" to selection.put("thinking", "high")))
+        assertEquals("high", thinking.thinkingLevel)
+        selection.remove("thinking")
+        val next = thinking.event(json("event" to "selection", "selection" to selection.put("model", "other")))
+        assertEquals("default", next.thinkingLevel)
         assertEquals("other", next.selectedModel)
         assertEquals("universal", next.selectedProvider)
     }

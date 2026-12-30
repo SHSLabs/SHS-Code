@@ -159,7 +159,8 @@ def probe(p, work, port):
         # Exercise the engine side of DeviceTest without a provider server or saved home.
         send(provider='mock', model='offline-demo', key='', url='', steps=30, connections={})
         ready = until('ready')[-1]
-        assert len(ready['commands']) == 56 and len(ready['programs']) == 17
+        assert len(ready['commands']) == 60 and len(ready['programs']) == 17
+        assert {'/workspace', '/permissions', '/visual', '/thinking'} <= set(ready['commands'])
         send(op='test')
         assert 'MockLLM' in until('idle')[0]['text']
         send(op='run', mode='plan', prompt='Hello', agent='SHS Code', session='', files=[])

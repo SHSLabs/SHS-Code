@@ -1,6 +1,31 @@
 # SHS-Code Transformation Checklist
 
-Slice 1 baseline: repository inspection and local-document research only. No implementation claims are made beyond the evidence cited here. Status vocabulary is intentionally strict: `WORKS`, `PARTIAL`, `BROKEN`, `MISSING`, `UNVERIFIED`.
+## Slice 7 — current assessment (2026-12-30)
+
+**15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** Only the 15 rows below count. A working subfeature does not make a whole platform complete. `PARTIAL` includes both tested behavior and a named gap; the zero for `UNVERIFIED` does **not** mean that all integrations were exercised. See [the verification report](TRANSFORM-REPORT.md) for test scope, build evidence and remaining gates.
+
+| # | Status | Requirement and current evidence | Remaining boundary |
+|---|---|---|---|
+| 1 | WORKS | Preservation: existing SHS-Code identity, entry points, agent loop, journal and server remain in place. See `tests/test_entry_points.py`, `tests/test_v440_identity.py` and the host regression run. | Local preservation evidence, not certification of external services. |
+| 2 | PARTIAL | Agent GUI: local Chromium covers workspace, skills/MCP toggles, Plan approval, tool blocking, messages and cancellation (`tests/test_gui_slice5.py`). | Not every editor, terminal, planning, review and multi-agent flow was exercised together. |
+| 3 | PARTIAL | Provider registry, masked credentials, models, thinking and token settings, GUI edits/switches and CLI task overrides (`tests/test_provider_management.py`, `tests/test_chat_regressions.py`). | No live vendor matrix or GUI per-turn profile override; configured limits are not measured usage. |
+| 4 | PARTIAL | Project selection, journal-linked tasks, current file previews and visual task prompts (`app/server/main.py`, `tests/test_gui_slice5.py`). | No versioned artifacts, multi-user sharing or verified research-product parity. |
+| 5 | PARTIAL | Browser actions and screenshot events, GUI viewport and Android event forwarding; real Chromium input and screenshot tested (`tests/test_visual_browser_activity.py`). | Snapshot events, not continuous video; no all-platform live visual run. |
+| 6 | PARTIAL | Activity-driven avatar with local SVG fallback and reduced-motion support (`app/server/static/gui.html`). | Offline fallback tested; remote portrait provenance, availability and a dedicated off switch are not established. |
+| 7 | PARTIAL | Obscura is the configured preference. An explicit executable or compatible WebSocket can be supplied; unconfigured fallback to Playwright was exercised. | No actual Obscura runtime verified. Chromium is not Obscura. |
+| 8 | PARTIAL | Native Compose/service and Python bridge: live selection, session, approval, terminal and activity paths (`android/runtime/probe.py`, `RuntimeTest.kt`). | No connected Android device or emulator; lifecycle, layout and OS behavior remain unverified. |
+| 9 | PARTIAL | Linux desktop host serves the GUI on loopback; macOS and Windows companion sources and build targets remain. | Browser-hosted GUI, not a verified embedded WebView. No Windows or macOS runtime proof. |
+| 10 | PARTIAL | Browser tests cover retry, regenerate, edit, like, copy, delete, stop, progress and a 390 px viewport. | No complete drag/drop, context menu, accessibility or keyboard matrix. |
+| 11 | WORKS | Independent CLI: provider/task overrides, `/thinking`, `/workspace`, `/visual`, `/permissions` and 60 command/alias dispatch paths through the host bridge. | Status/help paths do not prove all external or destructive operations. |
+| 12 | PARTIAL | Browser fallback now uses one driver. Workspace overview reuses verified artifact paths per request and stops scanning when possible. | Local measurements only; no latency, battery or memory budget across platforms. |
+| 13 | PARTIAL | Linux PyInstaller and Android debug packaging have local build paths and verification checks. | Not a signed production release or a four-platform installer set. |
+| 14 | PARTIAL | Repository research, architecture plan and local comparison evidence are preserved below. | No new authoritative product research; inspiration is not parity. |
+| 15 | PARTIAL | Local CLI/provider, browser, server, permission, workspace, packaging and bridge integration checks. | No combined live-vendor, Obscura and native-device end-to-end acceptance run. |
+
+<details>
+<summary>Historical evidence — Slice 1 baseline and Slice 5 notes (not counted)</summary>
+
+Slice 1 baseline: repository inspection and local-document research only. The following statuses describe the original snapshot, not Slice 7.
 
 1. **WORKS — Existing SHS-Code architecture/features/identity are preserved as the baseline.** Evidence: `README.md`, `docs/ARCHITECTURE.md`, `docs/FEATURES.md`, `SHS_CODE_IMPLEMENTATION_STATE.md`, `AUDIT-CHECKLIST.md`, `MISSION-REPORT.md`; the repository already contains the CLI, agent loop, tools, skills, MCP, memory, providers, server, GUI, integrations, Android module, and desktop companion sources. Any transformation must extend these surfaces rather than replace them.
 2. **PARTIAL — Claude Code-style GUI with agentic workflow, skills, MCP, permissions, file explorer, code edit, terminal, sessions, multi-agent, planning, review/debug, context, git, activity history, thinking level, regenerate/retry/stop.** Evidence: `app/server/static/gui.html`, `app/server/main.py`, `docs/GUI_GUIDE.md`, `tests/test_gui_nav_v410.py`, and `README.md` document dashboard, Agent, Tasks, Team103, Workspace files/diffs, Terminal, Git, QA, Sessions, Logs, Memory, Settings, streaming, cancellation, and MCP/skills. The GUI guide explicitly documents a 14-panel web GUI and the server has REST/WebSocket routes. Evidence is incomplete for the full requested interaction set: regenerate/like/copy/delete/edit controls, user-facing thinking-level controls, and complete permission-management UX are not established by the local docs inspected.
@@ -41,3 +66,5 @@ This section updates the Slice 1 baseline for items 2, 4, 10 and 15. It does not
 ## Slice 1 decision
 
 Proceed to implementation planning only after preserving the current contracts and after obtaining authoritative sources for the currently unverified inspiration products. No code, build, push, release, identity replacement, or feature removal is part of this slice.
+
+</details>

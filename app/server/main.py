@@ -658,15 +658,21 @@ async def workspace_overview(project: str = '.'):
         'SELECT task_id, goal, status, cwd, step_count, files_changed FROM tasks '
         'ORDER BY updated_at DESC LIMIT 100', ())
     tasks, artifacts = [], {}
+    recorded = set()
+    artifact_limit = 250
 
     def record(path, task_id=None):
+        # Newest task wins, but older tasks referencing the same file still belong to the project.
+        if path in recorded:
+            return True
         try:
             file = _workspace_path(path)
             if not file.is_relative_to(folder) or not file.is_file():
                 return False
             key = file.relative_to(root).as_posix()
-            if key not in artifacts and len(artifacts) < 250:
+            if key not in artifacts and len(artifacts) < artifact_limit:
                 artifacts[key] = dict(path=key, size=file.stat().st_size, task_id=task_id)
+                recorded.add(path)
             return True
         except (HTTPException, OSError):
             return False
@@ -675,16 +681,22 @@ async def workspace_overview(project: str = '.'):
         cwd = Path(row.pop('cwd') or root).resolve()
         if not cwd.is_relative_to(root):
             continue
-        linked = False
+        linked = cwd.is_relative_to(folder)
         for change in json.loads(row.pop('files_changed') or '[]'):
+            if linked and len(artifacts) >= artifact_limit:
+                break
             if change.get('op') != 'read' and record(cwd / change['path'], row['task_id']):
                 linked = True
-        if linked or cwd.is_relative_to(folder):
+        if linked:
             tasks.append(row)
     for name in ('artifacts', 'reports', 'outputs', 'workspace'):
+        if len(artifacts) >= artifact_limit:
+            break
         output = folder / name
         if output.is_dir() and not output.is_symlink():
-            for item in sorted(output.iterdir())[:250]:
+            for item in sorted(output.iterdir())[:artifact_limit]:
+                if len(artifacts) >= artifact_limit:
+                    break
                 record(item)
     return {'tasks': tasks, 'artifacts': list(artifacts.values())}
 

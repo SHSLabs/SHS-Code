@@ -59,7 +59,7 @@ internal data class EngineState(
                 programs = msg.getJSONArray("programs").let { list -> List(list.length()) { list.getString(it) } })
             "selection" -> copy(selectedModel = msg.getJSONObject("selection").getString("model"),
                 selectedProvider = msg.getJSONObject("selection").getString("provider"),
-                thinkingLevel = msg.getJSONObject("selection").optString("thinking", thinkingLevel))
+                thinkingLevel = msg.getJSONObject("selection").optString("thinking", "default"))
             "error" -> copy(error = text)
             "tested" -> copy(test = text)
             "idle" -> copy(busy = false, prompts = emptyList(), delta = "", step = 0)

@@ -11,6 +11,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 
+async def test_workspace_visual_permissions(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.cli import _handle_slash
+    from app.permissions.gate import AgentMode, PermissionGate
+
+    monkeypatch.chdir(tmp_path)
+    assert str(tmp_path) in await _handle_slash('/workspace')
+    monkeypatch.setenv('SHSCODE_BROWSER_PROVIDER', 'playwright')
+    assert 'preference: playwright' in await _handle_slash('/visual')
+    assert (await _handle_slash('/visual inspect form')).startswith('SPAWN_PROMPT:')
+    agent = SimpleNamespace(gate=PermissionGate(AgentMode.PLAN),
+                            tools=SimpleNamespace(_tools={'bash': None, 'terminate': None}))
+    agent.gate.blocked_tools = frozenset({'terminate'})
+    policy = await _handle_slash('/permissions', agent)
+    assert 'bash: ask' in policy and 'terminate: deny' in policy
+
+
 def test_rich_stream_prints_literal_reply(capsys):
     from app.cli import SKINS, _make_activity_printer
     printer = _make_activity_printer(SKINS['default'])

@@ -183,6 +183,7 @@ class Bridge:
             os.environ.update(AWS_ACCESS_KEY_ID=data['access'], AWS_SECRET_ACCESS_KEY=key,
                               AWS_DEFAULT_REGION=data.get('region') or 'us-east-1')
         from app.config import Config
+        Config.reset()
         cfg = Config.get()
         self.connection = cfg.llm.model_copy(deep=True)
         if choice := data.get('selection'):
@@ -377,17 +378,11 @@ class Bridge:
 
         action = ''
         turn = None
-        if verb in ('/provider', '/model') and str(result).startswith(('Provider switched to ', 'Model switched to ')):
+        if verb in ('/provider', '/model', '/thinking') and ' ' in command and str(result).startswith((
+                'Provider switched to ', 'Model switched to ', 'Thinking level:',
+                'Thinking support for ', 'API key updated for ')):
             from app.config import Config
-            from app.providers import get_providers
-            registry = self.selection.get('registry', '')
-            if verb == '/provider':
-                name = command.split()[1]
-                if get_providers().get(name):
-                    registry = name
-                elif name != self.selection.get('provider'):
-                    registry = ''
-            self.apply_selection(Config.get().llm, registry)
+            self.apply_selection(Config.get().llm)
             self.send('selection', selection=self.selection)
         if verb == '/sessions' and self.cli_session:
             if str(result).startswith(f'Session {self.cli_session} deleted '):
@@ -489,8 +484,6 @@ class Bridge:
             from app.config import Config
             from app.providers import get_providers
             active = Config.get().llm
-            if not self.selection:
-                self.apply_selection(active, active.profile_id or '')
             provider_names = sorted({active.provider, *(p['name'] for p in get_providers().list(masked=True))})
             self.send('ready', programs=list(PROGRAMS), commands=SLASH_COMMANDS,
                       selection=self.selection, providers=provider_names)

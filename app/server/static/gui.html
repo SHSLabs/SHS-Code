@@ -170,7 +170,9 @@ tr.clickable { cursor: pointer; }
 #character-card { display: flex; align-items: center; gap: 12px; min-height: 92px; }
 #character-avatar { width: 64px; height: 64px; border-radius: 18px; object-fit: cover;
   border: 2px solid var(--border); transition: border-color .2s, transform .2s; }
-#character-avatar.character-pulse { animation: character-pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: no-preference) {
+  #character-avatar.character-pulse { animation: character-pulse 1.2s ease-in-out infinite; }
+}
 #character-copy { min-width: 0; }
 #character-state { font-size: 15px; font-weight: 700; }
 #character-detail { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2071,6 +2073,7 @@ function editProvider(name) {
   $('provider-name').value = p.name; $('provider-name').disabled = true;
   $('provider-display').value = p.display_name || '';
   $('provider-type').value = p.api_type || 'openai-compat';
+  $('provider-enabled').checked = p.enabled;
   $('provider-base').value = p.base_url || '';
   $('provider-model').value = p.model || '';
   $('provider-models').value = (p.models || []).join(', ');
@@ -2088,9 +2091,10 @@ function providerPayload() {
   if (key) body.api_key = key;
   const context = Number(providerValue('provider-context'));
   const output = Number(providerValue('provider-output'));
-  if (Number.isSafeInteger(context) && context > 0) body.context_limit = context;
-  if (Number.isSafeInteger(output) && output > 0) body.max_tokens = output;
-  if ($('provider-thinking').value) body.thinking_support = $('provider-thinking').value === 'true';
+  body.context_limit = providerValue('provider-context') ? context : null;
+  if (providerValue('provider-output')) body.max_tokens = output;
+  const thinking = $('provider-thinking').value;
+  body.thinking_support = thinking ? thinking === 'true' : null;
   return body;
 }
 async function saveProvider() {

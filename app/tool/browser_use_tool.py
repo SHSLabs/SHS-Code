@@ -91,9 +91,7 @@ class BrowserUseTool(BaseTool):
 
         async def launch(provider: str) -> Any:
             if provider == "obscura":
-                remote = (os.getenv("SHSCODE_OBSCURA_WS") or
-                          settings.get("obscura_ws") or
-                          os.getenv("SHSCODE_PLAYWRIGHT_WS") or "").strip()
+                remote = (os.getenv("SHSCODE_OBSCURA_WS") or settings.get("obscura_ws") or "").strip()
                 executable = (os.getenv("SHSCODE_OBSCURA_EXECUTABLE") or
                               settings.get("obscura_executable") or "").strip()
                 if remote:
@@ -128,8 +126,6 @@ class BrowserUseTool(BaseTool):
             except Exception as first_error:
                 if requested == fallback:
                     raise
-                await self.cleanup()
-                self._playwright = await async_playwright().start()
                 self._browser = await launch(fallback)
                 self._provider = fallback
                 self._emit("browser_provider", requested=requested, selected=fallback,

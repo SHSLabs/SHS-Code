@@ -13,7 +13,7 @@
 set -euo pipefail
 
 VERSION="4.0.0"
-MODE="flet"
+MODE=""
 BUNDLE="onefile"
 NATIVE_TARGET=""
 DRY_RUN="false"
@@ -31,11 +31,12 @@ for arg in "$@"; do
 done
 
 if [[ -n "$NATIVE_TARGET" || "$DRY_RUN" == "true" ]]; then
-  NATIVE_ARGS=(--target "${NATIVE_TARGET:-gui}")
+  NATIVE_ARGS=(--target "${NATIVE_TARGET:-${MODE:-gui}}")
   [[ "$BUNDLE" == "onedir" ]] && NATIVE_ARGS+=(--onedir)
   [[ "$DRY_RUN" == "true" ]] && NATIVE_ARGS+=(--dry-run)
-  exec python3 "desktop/packaging.py" "${NATIVE_ARGS[@]}"
+  exec python3 "$(dirname "$0")/desktop/build.py" "${NATIVE_ARGS[@]}"
 fi
+MODE="${MODE:-flet}"
 
 # ── detect OS ────────────────────────────────────────────────────────────────
 OS="linux"
