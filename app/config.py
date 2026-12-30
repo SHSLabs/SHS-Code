@@ -124,6 +124,10 @@ class LLMConfig(BaseModel):
 
 
 class BrowserConfig(BaseModel):
+    provider:            str = "obscura"
+    fallback_provider:   str = "playwright"
+    obscura_ws:          Optional[str] = None
+    obscura_executable:  Optional[str] = None
     headless:           bool = True
     disable_security:   bool = False
     max_content_length: int  = 10_000

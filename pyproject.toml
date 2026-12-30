@@ -134,6 +134,7 @@ include = ["app*"]
 [tool.setuptools.package-data]
 app = [
     "server/static/*.html",
+    "server/static/*.svg",
     "skills/builtin/*.md",
     "skills/builtin/*.yaml",
     "migrations/*.ini",

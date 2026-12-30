@@ -46,8 +46,10 @@ max_cooldown_s      = 600.0
 # triggers = ["rate_limit", "service_unavailable", "context_window", "quota"]
 
 [browser]
-headless          = true
-disable_security  = false
+provider           = "obscura"
+fallback_provider  = "playwright"
+headless           = true
+disable_security   = false
 max_content_length = 10000
 
 [search]

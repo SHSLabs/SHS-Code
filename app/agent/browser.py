@@ -23,7 +23,7 @@ class BrowserAgent(ToolCallAgent):
 
     def __init__(self, mode=None, session_id: Optional[str] = None) -> None:
         tools = ToolCollection(
-            BrowserUseTool(),
+            BrowserUseTool(session_id=session_id),
             WebSearch(),
             Crawl4AITool(),
             Terminate(),

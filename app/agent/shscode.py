@@ -196,7 +196,7 @@ class SHSCode(ToolCallAgent):
         # The DAG/verify tools share the live journal task
         self._task_ref = lambda: (self.journal, self._journal_task_id)
 
-        tools = self.builtin_tools(self._task_ref, lambda: self._verification_level())
+        tools = self.builtin_tools(self._task_ref, lambda: self._verification_level(), session_id=session_id)
         super().__init__(tools=tools, mode=mode, session_id=session_id)
         self._file_edit_count = 0
         self._last_review_at = 0
@@ -204,12 +204,12 @@ class SHSCode(ToolCallAgent):
         self._allowed_tools: frozenset[str] | None = None
 
     @staticmethod
-    def builtin_tools(task_provider=None, level_provider=None):
+    def builtin_tools(task_provider=None, level_provider=None, session_id=None):
         return ToolCollection(
             PythonExecute(),
             NodeExecute(),
             StrReplaceEditor(),
-            BrowserUseTool(),
+            BrowserUseTool(session_id=session_id),
             Bash(),
             WebSearch(),
             Crawl4AITool(),

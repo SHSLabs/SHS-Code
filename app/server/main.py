@@ -258,6 +258,9 @@ class StreamingSHSCode:
         "memory_recall", "rate_limit_wait", "rate_limit_resume",
         "model_switch", "provider_switch", "llm_fallback",
         "task_start", "task_complete", "task_error", "task_partial",
+        "browser_provider", "browser_action", "browser_navigation",
+        "browser_click", "browser_type", "browser_screenshot", "browser_error",
+        "browser_end",
     }
 
     # v4.0.1: bridges of currently-running streams — lets a bridge decide
@@ -1001,6 +1004,8 @@ async def get_config():
         "max_steps": effective_max_steps()[0],
         "max_steps_source": effective_max_steps()[1],
         "token_budget": cfg.token_budget,
+        "browser_provider": cfg.browser.provider,
+        "browser_fallback_provider": cfg.browser.fallback_provider,
         "version": __import__("app").__version__,
         "server_api_key_enabled": bool(_API_KEY),
     }
