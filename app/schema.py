@@ -81,6 +81,14 @@ class Message(BaseModel):
     tool_call_id: Optional[str]           = None
     name:         Optional[str]           = None
 
+    def text_size(self) -> tuple[int, int]:
+        text = self.content or ''
+        cached = self.__dict__.get('_text_size')
+        if cached is None or cached[0] is not text:
+            cached = (text, (len(text), len(text.split())))
+            self.__dict__['_text_size'] = cached
+        return cached[1]
+
     @classmethod
     def system(cls, content: str) -> "Message":
         return cls(role=Role.SYSTEM, content=content)
@@ -304,25 +312,30 @@ class Memory(BaseModel):
             if last_idx is not None and last_idx != first_idx:
                 head.append(self.messages[last_idx])
         body = [m for m in self.messages if m.role != Role.SYSTEM]
-        guard = 0
-        while (body and self._est(head + body) > self.max_context_tokens
-               and guard < 10000):
-            body.pop(0)
-            # preserve tool-call pair integrity at the new head
-            while body and body[0].role == Role.TOOL:
-                body.pop(0)
-            while (body and body[0].role == Role.ASSISTANT
-                   and body[0].tool_calls
-                   and (len(body) < 2 or body[1].role != Role.TOOL)):
-                body.pop(0)
-            guard += 1
-        self.messages = head + body
+        chars, words = self._size(head + body)
+        start = 0
+        while start < len(body) and max(chars // 4, int(words * 1.3)) > self.max_context_tokens:
+            count, tokens = body[start].text_size()
+            chars -= count
+            words -= tokens
+            start += 1
+        while start < len(body):
+            first = body[start]
+            if first.role == Role.TOOL or (first.tool_calls and
+                    (start + 1 == len(body) or body[start + 1].role != Role.TOOL)):
+                start += 1
+            else:
+                break
+        self.messages = head + body[start:]
 
     @staticmethod
-    def _est(msgs: list[Message]) -> int:
-        total_chars = sum(len(m.content or "") for m in msgs)
-        total_words = sum(len((m.content or "").split()) for m in msgs)
-        return max(total_chars // 4, int(total_words * 1.3))
+    def _size(msgs: list[Message]) -> tuple[int, int]:
+        chars = words = 0
+        for message in msgs:
+            length, count = message.text_size()
+            chars += length
+            words += count
+        return chars, words
 
     def to_list(self) -> list[dict[str, Any]]:
         return [m.to_dict() for m in self.messages]
@@ -331,15 +344,8 @@ class Memory(BaseModel):
         self.messages = []
 
     def token_estimate(self) -> int:
-        # FIX: Improved token estimation — chars/4 is a crude underestimate.
-        # Use a more accurate heuristic: ~0.6 tokens per word for English,
-        # with a floor based on character count for code-heavy content.
-        total_chars = sum(len(m.content or "") for m in self.messages)
-        total_words = sum(len((m.content or "").split()) for m in self.messages)
-        # Hybrid estimate: max of char-based and word-based estimates
-        char_estimate = total_chars // 4
-        word_estimate = int(total_words * 1.3)  # 1.3 tokens per word avg
-        return max(char_estimate, word_estimate)
+        chars, words = self._size(self.messages)
+        return max(chars // 4, int(words * 1.3))
 
 
 # ──────────────────────────────────────────────────────────────────────────────

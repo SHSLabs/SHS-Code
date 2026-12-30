@@ -51,9 +51,15 @@ class BaseTool(ABC):
 class ToolCollection:
     def __init__(self, *tools: BaseTool) -> None:
         self._tools: dict[str, BaseTool] = {t.name: t for t in tools}
+        self._schemas = None
 
     def add(self, tool: BaseTool) -> None:
         self._tools[tool.name] = tool
+        self._schemas = None
+
+    def remove(self, name: str) -> None:
+        self._tools.pop(name)
+        self._schemas = None
 
     def get(self, name: str) -> BaseTool | None:
         return self._tools.get(name)
@@ -75,7 +81,9 @@ class ToolCollection:
         return await tool(**kwargs)
 
     def to_openai_schemas(self) -> list[dict[str, Any]]:
-        return [t.to_openai_schema() for t in self._tools.values()]
+        if self._schemas is None:
+            self._schemas = [t.to_openai_schema() for t in self._tools.values()]
+        return self._schemas
 
     async def cleanup_all(self) -> None:
         for tool in self._tools.values():

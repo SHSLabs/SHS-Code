@@ -17,6 +17,7 @@ import time
 from typing import Any, Optional
 
 from app.config import Config
+from app.llm import responses
 from app.exceptions import RateLimitError, TokenLimitExceeded, LLMAuthError, NonRetryableError, SHSCodeError
 from app.logger import logger
 from app.schema import Message, Role, ToolCall, Function
@@ -205,199 +206,222 @@ def _check_provider_error(data: dict) -> None:
         raise NonRetryableError(f'Provider error: {str(detail)[:400]}')
 
 
+class _RequestRejected(NonRetryableError):
+    def __init__(self, status, body):
+        super().__init__(f'HTTP {status}: {body[:400]}')
+        self.status = status
+        self.detail = body.lower()
+
+    def wrong_endpoint(self, mode):
+        other = 'responses' if mode == 'chat' else 'chat/completions'
+        text = self.detail
+        if other in text and any(s in text for s in ('use ', 'only', 'supported', 'instead', 'requires')):
+            return True
+        if 'model' in text and any(s in text for s in ('not found', 'model_not_found', 'does not exist', 'unknown model')):
+            return False
+        return self.status in (404, 405, 501) or any(s in text for s in (
+            'unsupported endpoint', 'unknown endpoint', 'not supported in the v1/', 'not a chat model'))
+
+
+async def _events(content):
+    event = None
+    async for raw in content:
+        line = raw.strip()
+        if not line:
+            event = None
+        if line.startswith(b'event:'):
+            event = line[6:].strip().decode()
+        if not line.startswith(b'data:'):
+            continue
+        value = line[5:].strip()
+        if not value:
+            continue
+        if value == b'[DONE]':
+            yield None
+            return
+        try:
+            chunk = _json.loads(value)
+        except (UnicodeDecodeError, _json.JSONDecodeError) as exc:
+            raise NonRetryableError('Malformed provider stream; response incomplete.') from exc
+        if not isinstance(chunk, dict):
+            raise NonRetryableError('Malformed provider stream; response incomplete.')
+        if event:
+            chunk.setdefault('type', event)
+        yield chunk
+
+
 class UniversalClient:
     def __init__(self, base_url: str, api_key: str, model: str, **kwargs: Any) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url, endpoint_mode = responses.split_endpoint(base_url)
+        self.api_mode = kwargs.get('api_mode', 'auto')
+        if endpoint_mode != 'auto':
+            self.api_mode = endpoint_mode
         self.api_key = api_key
         self.model = model
-        self.max_tokens = kwargs.get("max_tokens", 8192)
-        self.temperature = kwargs.get("temperature", 0.0)
-        self._extra_headers: dict[str, str] = kwargs.get("extra_headers", {})
+        self.max_tokens = kwargs.get('max_tokens', 8192)
+        self.temperature = kwargs.get('temperature', 0.0)
+        self._extra_headers = kwargs.get('extra_headers', {})
         self.thinking_level = kwargs.get('thinking_level', 'default')
-        # SHS Code FIX (timeout regression): honor the configured timeout exactly.
-        # None/0 means "not configured" -> adaptive default (long-thinking models
-        # get 30 min, regular models 10 min). An explicit value is never clamped.
-        configured_timeout = kwargs.get("timeout")
-        self._timeout_seconds = _get_adaptive_timeout(
-            model, configured_timeout if configured_timeout else None)
-        # FIX: Persistent session for connection pool reuse.
-        # Creating a new aiohttp.ClientSession per request discards the connection
-        # pool, causing TCP/TLS handshake overhead on every call. We now lazily
-        # create a session and reuse it for all subsequent requests.
-        self._session: Optional[Any] = None  # aiohttp.ClientSession
-        logger.info(
-            f"[UniversalClient] model={model} timeout={self._timeout_seconds}s "
-            f"(long_thinking={_is_long_thinking_model(model)})"
-        )
+        self._timeout_seconds = _get_adaptive_timeout(model, kwargs.get('timeout'))
+        self._session = None
+        self._modes = {}
+        self._no_stream = set()
+        self._reasoning = {}
+        self._reasoning_scope = None
 
-    async def _get_session(self) -> Any:
-        """Lazily create and reuse an aiohttp.ClientSession for connection pooling."""
+    async def _get_session(self):
         import aiohttp
         if self._session is None or self._session.closed:
-            timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
-            # trust_env=True honors standard HTTP(S)_PROXY env vars (aiohttp
-            # >=3.12 defaults it to False). Required on networks that route
-            # egress through a proxy; no behavioral change otherwise.
-            self._session = aiohttp.ClientSession(timeout=timeout, trust_env=True)
+            # Completed events can contain the entire generated file on a single SSE line.
+            self._session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=self._timeout_seconds), trust_env=True,
+                connector=aiohttp.TCPConnector(keepalive_timeout=60), cookie_jar=aiohttp.DummyCookieJar(),
+                read_bufsize=2 ** 21)
         return self._session
 
-    async def cleanup(self) -> None:
-        """Close the persistent aiohttp session. Call when shutting down."""
+    async def cleanup(self):
         if self._session and not self._session.closed:
             await self._session.close()
-            self._session = None
+        self._session = None
+        self._reasoning.clear()
+        self._reasoning_scope = None
 
-    async def _post(self, payload: dict[str, Any], api_key: Optional[str] = None) -> dict[str, Any]:
-        import aiohttp
+    @property
+    def mode(self):
+        if self.api_mode != 'auto':
+            return self.api_mode
+        default = 'responses' if responses.reasoning_model(self.model) else 'chat'
+        return self._modes.get(self.model, default)
+
+    def _payload(self, mode, messages, tools, reasoning):
+        if mode == 'responses':
+            return responses.payload(self.model, messages, tools, self.max_tokens, self.temperature,
+                                     self.thinking_level, reasoning)
+        body = {'model': self.model, 'messages': messages}
+        if self.thinking_level != 'default':
+            body['reasoning_effort'] = self.thinking_level
+        if responses.reasoning_model(self.model) or (
+                isinstance(self, OpenAIClient) and self.thinking_level != 'default'):
+            body['max_completion_tokens'] = self.max_tokens
+        else:
+            body.update(max_tokens=self.max_tokens, temperature=self.temperature)
+        if tools:
+            body.update(tools=tools, tool_choice='auto')
+        return body
+
+    async def chat(self, messages: list[dict[str, Any]], tools=None, api_key=None, on_delta=None):
         key = api_key or self.api_key
-        headers: dict[str, str] = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            **self._extra_headers,
-        }
-        url = f"{self.base_url}/chat/completions"
-        session = await self._get_session()
-        # FIX: Long-wait progress monitoring — log heartbeats during long waits
-        logger.info(f"[UniversalClient] Sending request to {url} (timeout={self._timeout_seconds}s)")
-        start_time = asyncio.get_event_loop().time()
-        async with session.post(url, json=payload, headers=headers) as resp:
-            elapsed = asyncio.get_event_loop().time() - start_time
-            logger.info(f"[UniversalClient] Response received after {elapsed:.1f}s (status={resp.status})")
-            if resp.status == 429:
-                # SHS Code FIX: capture server Retry-After instead of discarding it.
-                retry_after: Optional[float] = None
-                try:
-                    ra = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
-                    if ra:
-                        retry_after = float(ra)
-                except (TypeError, ValueError):
-                    retry_after = None
-                body_hint = ""
-                try:
-                    body_hint = (await resp.text())[:300]
-                except Exception:
-                    pass
-                err = RateLimitError(f"Rate limited. Retry-After={retry_after}")
-                err.retry_after = retry_after          # type: ignore[attr-defined]
-                err.body = body_hint                   # type: ignore[attr-defined]
-                raise err
-            if resp.status == 400:
-                body = await resp.text()
-                if "context" in body.lower() or "token" in body.lower():
-                    raise TokenLimitExceeded(body)
-                raise ValueError(f"Bad request: {body}")
-            resp.raise_for_status()
-            return await resp.json()
+        if self._reasoning_scope != (self.model, key):
+            self._reasoning_scope = (self.model, key)
+            self._reasoning = {}
+        reasoning = self._reasoning
+        first = self.mode
+        modes = [first]
+        if self.api_mode == 'auto':
+            modes.append('chat' if first == 'responses' else 'responses')
+        for mode in modes:
+            body = self._payload(mode, messages, tools, reasoning)
+            stream = on_delta is not None and (self.model, mode) not in self._no_stream
+            try:
+                result = await self._post(mode, body, key, on_delta if stream else None, reasoning)
+            except _RequestRejected as exc:
+                if mode == first and len(modes) == 2 and exc.wrong_endpoint(mode):
+                    continue
+                if not (stream and exc.status in (400, 422) and 'stream' in exc.detail):
+                    raise
+                result = await self._post(mode, body, key, None, reasoning)
+                self._no_stream.add((self.model, mode))
+            self._modes[self.model] = mode
+            return result
 
-    async def _post_stream(self, payload: dict[str, Any],
-                           on_delta, api_key: Optional[str] = None) -> dict[str, Any]:
-        """v4.0.1 (mission §5): SSE streaming request.
-
-        POSTs with ``stream: true`` and incrementally invokes
-        ``on_delta(text_fragment)`` for every content chunk. Tool-call
-        argument fragments are accumulated across chunks (the OpenAI
-        streaming protocol sends them indexed and split). The final dict
-        matches the NON-streaming response shape exactly, so the rest of
-        the pipeline (_msg_from_openai, token accounting, retries) is
-        unchanged whether or not streaming was used.
-        """
+    async def _post(self, mode, body, key, on_delta, reasoning):
+        from urllib.parse import urlsplit, urlunsplit
         import aiohttp
-        key = api_key or self.api_key
-        headers: dict[str, str] = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream",
-            **self._extra_headers,
-        }
-        url = f"{self.base_url}/chat/completions"
+        parsed = urlsplit(self.base_url)
+        url = urlunsplit(parsed._replace(path=parsed.path + responses.PATHS[mode]))
+        headers = {'Authorization': f'Bearer {key}', **self._extra_headers}
+        if on_delta is not None:
+            headers['Accept'] = 'text/event-stream'
+            body = {**body, 'stream': True}
         session = await self._get_session()
-        payload = dict(payload)
-        payload["stream"] = True
-        logger.info(f"[UniversalClient] Streaming request to {url}")
-        content_parts: list[str] = []
-        tool_acc: dict[int, dict[str, Any]] = {}
-        usage: dict[str, Any] = {}
-        finish_reason: Optional[str] = None
-        done = False
-
-        async with session.post(url, json=payload, headers=headers) as resp:
+        async with session.post(url, json=body, headers=headers, allow_redirects=False) as resp:
             if resp.status == 429:
-                retry_after: Optional[float] = None
+                err = RateLimitError('Rate limited (HTTP 429)')
                 try:
-                    ra = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
-                    if ra:
-                        retry_after = float(ra)
-                except (TypeError, ValueError):
-                    retry_after = None
-                body_hint = ""
-                try:
-                    body_hint = (await resp.text())[:300]
-                except Exception:
-                    pass
-                err = RateLimitError(f"Rate limited. Retry-After={retry_after}")
-                err.retry_after = retry_after          # type: ignore[attr-defined]
-                err.body = body_hint                   # type: ignore[attr-defined]
+                    err.retry_after = float(resp.headers.get('Retry-After', ''))
+                except ValueError:
+                    err.retry_after = None
+                err.body = (await resp.text())[:300]
                 raise err
-            if resp.status == 400:
-                body = await resp.text()
-                if "context" in body.lower() or "token" in body.lower():
-                    raise TokenLimitExceeded(body)
-                # Some OpenAI-compatible backends reject stream_options —
-                # retry once without it via the caller's fallback (raise the
-                # generic error; _call_single_with_retry handles it).
-                raise ValueError(f"Bad request (stream): {body[:400]}")
+            if resp.status in (401, 403):
+                raise LLMAuthError(f'Authentication failed (HTTP {resp.status}); check provider credentials.')
+            if resp.status in (400, 404, 405, 413, 422, 501):
+                detail = await resp.text()
+                if resp.status == 413 or any(s in detail.lower() for s in (
+                        'context', 'too many tokens', 'token limit', 'input too large')):
+                    raise TokenLimitExceeded(detail[:400])
+                raise _RequestRejected(resp.status, detail)
             resp.raise_for_status()
-
-            if getattr(resp, 'content_type', '') == 'application/json':
-                # Some compatible servers ignore stream=true and return a
-                # complete response. Consume it without billing a second call.
-                data = await resp.json()
-                _check_provider_error(data)
-                if not data.get('choices'):
-                    raise NonRetryableError('Provider returned JSON without a completion')
-                return data
-            async for raw_line in resp.content:
-                line = raw_line.strip()
-                if not line.startswith(b'data:'):
-                    continue
-                data_str = line[5:].strip()
-                if not data_str:
-                    continue
-                if data_str == b'[DONE]':
-                    done = True
-                    break
-                try:
-                    chunk = _json.loads(data_str)
-                except (UnicodeDecodeError, _json.JSONDecodeError) as exc:
-                    raise NonRetryableError('Malformed provider stream; response incomplete.') from exc
-                if not isinstance(chunk, dict):
-                    raise NonRetryableError('Malformed provider stream; response incomplete.')
-                _check_provider_error(chunk)
-                if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
-                    usage = chunk["usage"]
-                for choice in chunk.get("choices") or []:
-                    if choice.get("finish_reason"):
-                        finish_reason = choice["finish_reason"]
-                    delta = choice.get("delta") or {}
-                    frag = delta.get("content")
-                    if frag:
-                        content_parts.append(frag)
+            if resp.content_type == 'text/event-stream':
+                def forward(fragment):
+                    if on_delta is not None:
                         try:
-                            on_delta(frag)
+                            on_delta(fragment)
                         except Exception:
                             pass
-                    for tc in delta.get("tool_calls") or []:
-                        idx = int(tc.get("index", 0) or 0)
-                        acc = tool_acc.setdefault(idx, {
-                            "id": None, "type": "function",
-                            "function": {"name": "", "arguments": ""}})
-                        if tc.get("id"):
-                            acc["id"] = tc["id"]
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            acc["function"]["name"] += fn["name"]
-                        if fn.get("arguments"):
-                            acc["function"]["arguments"] += fn["arguments"]
+
+                try:
+                    events = _events(resp.content)
+                    if mode == 'responses':
+                        return await responses.stream(events, forward, reasoning)
+                    return await self._chat_stream(events, forward)
+                except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
+                    raise NonRetryableError('Incomplete or malformed provider stream.') from exc
+            try:
+                data = await resp.json(content_type=None)
+            except ValueError as exc:
+                raise NonRetryableError('Malformed provider response; expected JSON or SSE.') from exc
+            if mode == 'responses':
+                return responses.completion(data, reasoning)
+            _check_provider_error(data)
+            if not data.get('choices'):
+                raise NonRetryableError('Provider returned JSON without a completion')
+            return data
+
+    @staticmethod
+    async def _chat_stream(events, on_delta):
+        content_parts = []
+        tool_acc = {}
+        usage = {}
+        finish_reason = None
+        done = False
+        async for chunk in events:
+            if chunk is None:
+                done = True
+                break
+            _check_provider_error(chunk)
+            if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
+                usage = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                if choice.get("finish_reason"):
+                    finish_reason = choice["finish_reason"]
+                delta = choice.get("delta") or {}
+                frag = delta.get("content")
+                if frag:
+                    content_parts.append(frag)
+                    on_delta(frag)
+                for tc in delta.get("tool_calls") or []:
+                    idx = int(tc.get("index", 0) or 0)
+                    acc = tool_acc.setdefault(idx, {
+                        "id": None, "type": "function",
+                        "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        acc["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        acc["function"]["name"] += fn["name"]
+                    if fn.get("arguments"):
+                        acc["function"]["arguments"] += fn["arguments"]
 
         if not done and not finish_reason:
             raise NonRetryableError('Incomplete response: provider stream ended early. Please retry.')
@@ -422,94 +446,21 @@ class UniversalClient:
             "usage": usage or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
 
-    async def chat(self, messages: list[dict[str, Any]], tools: Optional[list[dict[str, Any]]] = None,
-                   api_key: Optional[str] = None,
-                   on_delta=None) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-        }
-        if self.thinking_level != 'default':
-            payload['reasoning_effort'] = self.thinking_level
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-        # v4.0.1: stream when a delta consumer is attached (CLI live text,
-        # GUI WebSocket). Silent no-op fallback for backends that cannot.
-        if on_delta is not None:
-            try:
-                return await self._post_stream(payload, on_delta, api_key=api_key)
-            except ValueError as e:
-                # backend rejected streaming — fall back to the plain call;
-                # the consumer simply gets the whole message at once.
-                logger.warning(f"[UniversalClient] streaming rejected, falling back: {e}")
-        return await self._post(payload, api_key=api_key)
 
-
-class OpenAIClient:
+class OpenAIClient(UniversalClient):
     def __init__(self, cfg: Any) -> None:
-        from openai import AsyncOpenAI
-        # SHS Code FIX (timeout regression): honor the configured timeout exactly.
-        # None/0 means "not configured" -> adaptive default.
-        configured_timeout = getattr(cfg, 'timeout', None)
-        timeout_val = _get_adaptive_timeout(cfg.model, configured_timeout)
-        self._base_url = cfg.base_url or None
-        self.thinking_level = getattr(cfg, 'thinking_level', 'default')
-        self._timeout = timeout_val
-        self._c = AsyncOpenAI(api_key=cfg.api_key, base_url=cfg.base_url or None, timeout=timeout_val)
-        self.model: str = cfg.model
-        self.max_tokens: int = cfg.max_tokens
-        self.temperature: float = cfg.temperature
-        logger.info(
-            f"[OpenAIClient] model={cfg.model} timeout={timeout_val}s "
-            f"(long_thinking={_is_long_thinking_model(cfg.model)})"
-        )
-
-    async def chat(self, messages: list[dict[str, Any]], tools: Optional[list[dict[str, Any]]] = None,
-                   api_key: Optional[str] = None, **_: Any) -> dict[str, Any]:
-        # SHS Code FIX (credential rotation no-op): rotated keys were passed
-        # but swallowed by **_, so this client always used the constructor
-        # key. A rotated key now gets a one-off client (connection reuse only
-        # for the default key, mirroring AnthropicClient).
-        client = self._c
-        if api_key and api_key != self._c.api_key:
-            from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=api_key, base_url=self._base_url,
-                                 timeout=self._timeout)
-        kwargs: dict[str, Any] = dict(
-            model=self.model, messages=messages,
-            max_tokens=self.max_tokens, temperature=self.temperature,
-        )
-        if self.thinking_level != 'default':
-            kwargs['reasoning_effort'] = self.thinking_level
-            kwargs['max_completion_tokens'] = kwargs.pop('max_tokens')
-            kwargs.pop('temperature')
-        if tools:
-            kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
-        try:
-            resp = await client.chat.completions.create(**kwargs)
-        except Exception as e:
-            raise _normalize_sdk_error(e) from e
-        finally:
-            # v3.1 FIX (fd/socket leak): a rotated-key one-off AsyncOpenAI owns
-            # an httpx pool that was never closed — close it after every use.
-            if client is not self._c:
-                try:
-                    await client.close()
-                except Exception:
-                    pass
-        return resp.model_dump()
-
-    async def cleanup(self) -> None:
-        # v3.1 FIX: SDK backends had no cleanup — every per-request agent
-        # leaked one httpx pool (sockets/SSL contexts) until cyclic GC.
-        try:
-            await self._c.close()
-        except Exception:
-            pass
+        base = cfg.base_url
+        headers = dict(getattr(cfg, 'extra_headers', {}) or {})
+        if not getattr(cfg, 'profile_id', None) and not os.getenv('SHSCODE_MOBILE_PROVIDER'):
+            base = base or os.getenv('OPENAI_BASE_URL')
+            for key, env in [('OpenAI-Organization', 'OPENAI_ORG_ID'), ('OpenAI-Project', 'OPENAI_PROJECT_ID')]:
+                if os.getenv(env):
+                    headers.setdefault(key, os.environ[env])
+        super().__init__(base or 'https://api.openai.com/v1', cfg.api_key, cfg.model,
+                         max_tokens=cfg.max_tokens, temperature=cfg.temperature,
+                         timeout=getattr(cfg, 'timeout', None), extra_headers=headers,
+                         thinking_level=getattr(cfg, 'thinking_level', 'default'),
+                         api_mode=getattr(cfg, 'api_mode', 'auto'))
 
 
 class AnthropicClient:
@@ -813,6 +764,8 @@ def _backend_accepts_api_key(backend: Any) -> bool:
     SDK clients (OpenAI/Anthropic/Google/Mistral/Bedrock) were updated to
     accept and USE the rotated key; MockLLM and custom backends may not.
     """
+    if isinstance(backend, UniversalClient):
+        return True
     try:
         import inspect
         sig = inspect.signature(backend.chat)
@@ -827,6 +780,8 @@ def _backend_accepts_on_delta(backend: Any) -> bool:
     """v4.0.1 (mission §5): True when the backend's chat() can stream —
     i.e. it declares an on_delta (or **kwargs) parameter. UniversalClient
     streams; SDK-backed clients silently degrade to whole-message mode."""
+    if isinstance(backend, UniversalClient):
+        return True
     try:
         import inspect
         sig = inspect.signature(backend.chat)
@@ -1023,6 +978,7 @@ class LLM:
             'output_limit': getattr(self._settings, 'max_tokens', None),
             "base_url": self._base_url,
             "backend": type(self._backend).__name__,
+            'api_mode': getattr(self._backend, 'mode', None),
             "pool_size": (self._pool.size if self._pool else 0),
             "token_budget": self.token_budget.max_tokens,
             "token_used": getattr(self.token_budget, "total_used", 0),
@@ -1147,6 +1103,7 @@ class LLM:
                 model=cfg.llm.model, max_tokens=cfg.llm.max_tokens,
                 temperature=cfg.llm.temperature, extra_headers=cfg.llm.extra_headers or {},
                 thinking_level=getattr(cfg.llm, 'thinking_level', 'default'),
+                api_mode=getattr(cfg.llm, 'api_mode', 'auto'),
                 timeout=cfg.llm.timeout,
             )
         if provider in ('openai', 'anthropic', 'google', 'gemini', 'mistral') and not cfg.llm.api_key:
@@ -1167,7 +1124,9 @@ class LLM:
             return UniversalClient(
                 base_url=cfg.llm.base_url, api_key=cfg.llm.api_key or "none",
                 model=cfg.llm.model, max_tokens=cfg.llm.max_tokens,
-                temperature=cfg.llm.temperature,
+                temperature=cfg.llm.temperature, extra_headers=cfg.llm.extra_headers or {},
+                api_mode=getattr(cfg.llm, 'api_mode', 'auto'),
+                thinking_level=getattr(cfg.llm, 'thinking_level', 'default'),
                 timeout=cfg.llm.timeout,
             )
         raise ValueError(f'Provider {provider!r} requires an endpoint. Set LLM_BASE_URL or llm.base_url.')
@@ -1342,7 +1301,7 @@ class LLM:
                 # consumer when the backend supports it (UniversalClient
                 # streams; SDK clients fall back to whole-message delivery
                 # via **kwargs tolerance or the accepts-check below).
-                if (on_delta is not None and Config.get().llm.streaming.enabled
+                if (on_delta is not None and (getattr(self, '_cfg', None) or Config.get()).llm.streaming.enabled
                         and _backend_accepts_on_delta(self._backend)):
                     chat_kwargs["on_delta"] = on_delta
 
@@ -1405,9 +1364,9 @@ class LLM:
                     health.record_error(self._provider, self._model, error=str(e))
                 except Exception:
                     pass
+                if not self._pool.available_count:
+                    raise
                 last_err = e
-                await asyncio.sleep(wait)
-                wait = min(wait * 2, RETRY_MAX_WAIT)
 
             except RateLimitError as e:
                 if cred and self._pool:

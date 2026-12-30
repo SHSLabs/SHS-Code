@@ -2366,7 +2366,11 @@ async def _interactive_loop(skin_name: str = "default", session_id=None, continu
 async def _run_prompt(agent, prompt: str, skin: dict, runtime: dict) -> None:
     """Run one user prompt and print the result (concurrent with input loop)."""
     try:
-        result = await agent.run(prompt)
+        agent._keep_llm_open = True
+        try:
+            result = await agent.run(prompt)
+        finally:
+            agent._keep_llm_open = False
         # v4.0.1 (mission §5): if the final answer was already rendered live
         # via token streaming, do NOT print it a second time — just close
         # the streamed block. Falls back to the formatted print whenever

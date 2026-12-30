@@ -74,12 +74,14 @@ class TokenBudget:
         if not usage_dict:
             return TokenUsage()
 
+        inputs = usage_dict.get('input_tokens_details') or usage_dict.get('prompt_tokens_details') or {}
+        outputs = usage_dict.get('output_tokens_details') or usage_dict.get('completion_tokens_details') or {}
         delta = TokenUsage(
             input_tokens=usage_dict.get("prompt_tokens", usage_dict.get("input_tokens", 0)),
             output_tokens=usage_dict.get("completion_tokens", usage_dict.get("output_tokens", 0)),
-            cache_read_tokens=usage_dict.get("cache_read_input_tokens", 0),
+            cache_read_tokens=usage_dict.get('cache_read_input_tokens') or inputs.get('cached_tokens') or 0,
             cache_write_tokens=usage_dict.get("cache_creation_input_tokens", 0),
-            reasoning_tokens=usage_dict.get("reasoning_tokens", 0),
+            reasoning_tokens=usage_dict.get('reasoning_tokens') or outputs.get('reasoning_tokens') or 0,
         )
         self._usage = self._usage + delta
 

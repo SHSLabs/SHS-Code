@@ -51,6 +51,21 @@ class StrReplaceEditor(BaseTool):
     def __init__(self) -> None:
         self._history: dict[str, list[str]] = {}
 
+    @staticmethod
+    def _view(path: str) -> ToolResult:
+        p = Path(path)
+        if p.is_dir():
+            lines = [f'Directory: {p}', '---']
+            for entry in sorted(p.iterdir()):
+                marker = '/' if entry.is_dir() else ''
+                lines.append(f'  {entry.name}{marker}')
+            return ToolResult(output='\n'.join(lines))
+        if not p.exists():
+            return ToolResult(error=f'File not found: {path}')
+        content = p.read_text(encoding='utf-8')
+        numbered = '\n'.join(f'{i:4d} | {line}' for i, line in enumerate(content.splitlines(), 1))
+        return ToolResult(output=f'File: {path}\n---\n{numbered}')
+
     async def execute(
         self,
         command: str,
@@ -62,22 +77,11 @@ class StrReplaceEditor(BaseTool):
         new_line: Optional[str] = None,
         **_: Any,
     ) -> ToolResult:
+        if command == 'view':
+            import asyncio
+            return await asyncio.to_thread(self._view, path)
+
         p = Path(path)
-
-        if command == "view":
-            if p.is_dir():
-                entries = sorted(p.iterdir())
-                lines = [f"Directory: {p}", "---"]
-                for e in entries:
-                    marker = "/" if e.is_dir() else ""
-                    lines.append(f"  {e.name}{marker}")
-                return ToolResult(output="\n".join(lines))
-            if not p.exists():
-                return ToolResult(error=f"File not found: {path}")
-            content = p.read_text(encoding="utf-8")
-            numbered = "\n".join(f"{i+1:4d} | {line}" for i, line in enumerate(content.splitlines()))
-            return ToolResult(output=f"File: {path}\n---\n{numbered}")
-
         if command == "create":
             if file_text is None:
                 return ToolResult(error="file_text is required for create.")

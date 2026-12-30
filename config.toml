@@ -15,6 +15,8 @@ workspace_dir = "workspace"
 # provider options: "mock" (no API key needed), "openai", "anthropic", "ollama", "openrouter",
 # "universal" (any OpenAI-compatible endpoint: NVIDIA NIM, vLLM, Together, Groq, ...), "gguf", "huggingface"
 provider = "universal"
+# api_mode = "auto"  # auto | chat | responses; a full endpoint URL pins the protocol
+# thinking_level = "high"  # default | low | medium | high for supported models
 model    = "qwen/qwen4-35b-a3b"
 base_url = "https://integrate.api.nvidia.com/v1"   # NVIDIA NIM (OpenAI-compatible)
 # api_key  = ""  # prefer env var: LLM_API_KEY (or OPENAI_API_KEY, ANTHROPIC_API_KEY, ...)

@@ -8,7 +8,8 @@ from typing import Optional
 
 from app.agent.react import ReActAgent
 from app.logger import logger
-from app.schema import AgentState, Message, ToolCall, Role
+from app.schema import AgentState, Message, Role, ToolResult
+from app.v4.parallel_tools import is_read_only
 from app.tool.base import ToolCollection
 from app.tool.selector import ToolSelector
 from app.tool.terminate import Terminate
@@ -121,23 +122,6 @@ _NARRATION_PATTERNS = [
 ]
 _MAX_NARRATION_NUDGES = 5
 _MAX_PLAN_GATE_NUDGES = 3
-
-# SHS Code Phase 2 (spec §19): tools that NEVER mutate state — safe to run
-# in parallel when the model requests several at once. Anything that writes
-# files, runs commands, or spawns agents stays strictly sequential.
-READ_ONLY_TOOLS = {
-    "web_search", "crawl4ai", "cross_session_search", "memory",
-    "code_search", "project_intel", "browser_read", "ask_human",
-}
-
-
-def _is_read_only_call(name: str, args: dict) -> bool:
-    if name in READ_ONLY_TOOLS:
-        return True
-    if name in ("str_replace_editor", "editor", "file_read"):
-        return (args.get("command") or "").lower() in ("view", "read")
-    return False
-
 
 # Tools that modify files — snapshot target before first edit (spec §33)
 _EDIT_TOOLS = {"str_replace_editor", "editor", "file_write", "file_edit"}
@@ -403,11 +387,12 @@ tool or different arguments — DO NOT repeat the same failing call.
         """v3.1: remove previous tool-intelligence hint user-messages so only
         the LATEST ranking box is in context (they were additive before)."""
         marker = "Using the tool intelligence scores above as guidance"
-        self.memory.messages = [
-            m for m in self.memory.messages
-            if not (m.role == Role.USER and (m.content or '').lstrip().startswith('┌─ TOOL INTELLIGENCE')
-                    and marker in m.content)
-        ]
+        messages = self.memory.messages
+        for i in range(len(messages) - 1, -1, -1):
+            m = messages[i]
+            if (m.role == Role.USER and (m.content or '').lstrip().startswith('┌─ TOOL INTELLIGENCE')
+                    and marker in m.content):
+                del messages[i]
 
     def _auto_compact_if_needed(self, force: bool = False) -> bool:
         """v3.1: compact the memory when the estimated context exceeds the
@@ -416,14 +401,16 @@ tool or different arguments — DO NOT repeat the same failing call.
         outputs remain in the journal/session DB; only the live window is
         compacted. Returns True when compaction happened."""
         try:
-            limit = int(getattr(self.memory, "max_context_tokens", 0) or 0)
-            if limit <= 0:
-                return False
-            if not force and self.memory.token_estimate() <= int(limit * 0.9):
+            limit = int(self.memory.max_context_tokens or 0)
+            settings = getattr(getattr(self, 'llm', None), '_settings', None)
+            profile_limit = getattr(settings, 'context_limit', None)
+            if profile_limit:
+                limit = min(limit or profile_limit, profile_limit)
+            if not force and (limit <= 0 or self.memory.token_estimate() <= int(limit * 0.9)):
                 return False
             from app.compaction import compact_messages
             new_dicts, report = compact_messages(self.memory.to_list(), keep_last=8)
-            if not report.get("compacted"):
+            if not report.get('compacted') or report['chars_after'] >= report['chars_before']:
                 return False
             # rebuild Memory from dicts — Message.from_dict is lossless for
             # role/content/tool_calls fields we use
@@ -441,12 +428,7 @@ tool or different arguments — DO NOT repeat the same failing call.
             return False
 
     async def act(self, thought: str) -> Optional[str]:
-        """Execute all tool calls from the last LLM response.
-
-        SHS Code Phase 2 (spec §19): when the model requests MULTIPLE calls
-        in one response and every one is read-only (search/view/inspect),
-        they are executed CONCURRENTLY — dependent & mutating operations
-        remain strictly sequential, exactly as the spec requires."""
+        """Fan out consecutive reads; preserve barriers around writes and interactive calls."""
         last_msg = self.memory.messages[-1]
         if not last_msg.tool_calls:
             # SHS Code FIX (final-answer semantics — found live on NVIDIA NIM):
@@ -572,57 +554,7 @@ tool or different arguments — DO NOT repeat the same failing call.
 
         outputs: list[str] = []
 
-        # ── Phase 2 (spec §19): parallel batch when ALL calls are read-only ──
-        # v4.0 OPT-4: DAG-aware dispatch (read-only fan-out, write serial) via app.v4.parallel_tools
-        if len(calls) >= 2 and all(_is_read_only_call(n, a) for n, a, _ in calls):
-            from app.activity import emit
-            from app.schema import ToolResult as _TCResult
-            emit("parallel_tools", count=len(calls),
-                 tools=[n for n, _, _ in calls][:6])
-
-            async def _run_one(name: str, args: dict, tc_id: str):
-                self._selector.record_use(name)
-                return await self._execute_with_retry(name, args, tool_call_id=tc_id)
-
-            try:
-                from app.v4.wiring import dispatch_tools_dag, make_tool_tasks
-                _tasks = make_tool_tasks(calls)
-                async def _runner(nm: str, ag: dict, tid: str):
-                    return await _run_one(nm, ag, tid)
-                _res = await dispatch_tools_dag(_tasks, _runner, limit=8)
-                results = [_res.get(tc_id, _TCResult(error="missing result")) for _, _, tc_id in calls]
-            except Exception:
-                results = await asyncio.gather(
-                    *[_run_one(n, a, i) for n, a, i in calls],
-                    return_exceptions=True)
-            for (name, args, tc_id), result in zip(calls, results):
-                if isinstance(result, Exception):
-                    result = _TCResult(error=str(result))
-                outputs.append(str(result))
-                self._selector.record_success(name) if not result.error \
-                    else self._selector.record_failure(name)
-                if result.system == "terminate":
-                    # v3.0.3: terminate-tool bypass of the goal-completion
-                    # gate — the model could claim "All sub-goals completed"
-                    # via terminate while the journaled DAG still had
-                    # ready/pending nodes. Same gate conditions as text
-                    # answers now apply.
-                    if await self._terminate_blocked_by_plan_gate():
-                        self._plan_gate_nudges += 1
-                        outputs[-1] = ("TERMINATE REJECTED: the persisted plan "
-                                       "still has unfinished steps. Continue "
-                                       "executing them, or mark them skipped.")
-                    else:
-                        self._final_answer = (last_msg.content or '').strip() or str(args.get('reason') or '')
-                        self._finish_reason = "terminate"
-                        self.state = AgentState.FINISHED
-            return "\n".join(outputs) if outputs else None
-
-        # ── Sequential path (mutating / dependent operations) ──
-        # v4.0 OPT-6: speculative prep (safe read-only prefetch, validated before use)
-        for name, args, tc_id in calls:
-            self._selector.record_use(name)
-            result = await self._execute_with_retry(name, args, tool_call_id=tc_id)
+        async for name, args, result in self._dispatch_calls(calls):
             outputs.append(str(result))
 
             if result.success:
@@ -631,7 +563,6 @@ tool or different arguments — DO NOT repeat the same failing call.
                 self._selector.record_failure(name)
 
             if result.system == "terminate":
-                # v3.0.3: same plan-gate check as the parallel path
                 if await self._terminate_blocked_by_plan_gate():
                     self._plan_gate_nudges += 1
                     outputs[-1] = ("TERMINATE REJECTED: the persisted plan "
@@ -642,14 +573,56 @@ tool or different arguments — DO NOT repeat the same failing call.
                     self._finish_reason = "terminate"
                     self.state = AgentState.FINISHED
 
+        # A denial or retry hint must never split a call block from its real results.
+        if len(calls) > 1:
+            messages = self.memory.messages
+            for i in range(len(messages) - 1, -1, -1):
+                if messages[i] is last_msg:
+                    tail = messages[i + 1:]
+                    results = {m.tool_call_id: m for m in tail if m.role == Role.TOOL}
+                    messages[i + 1:] = [results[cid] for _, _, cid in calls if cid in results]
+                    messages.extend(m for m in tail if m.role != Role.TOOL)
+                    break
         return "\n".join(outputs) if outputs else None
+
+    async def _dispatch_calls(self, calls):
+        from app.activity import emit
+        from app.v4.wiring import dispatch_tools_dag, make_tool_tasks
+
+        async def run_read(name, args, call_id):
+            self._selector.record_use(name)
+            try:
+                return await self._execute_with_retry(name, args, tool_call_id=call_id)
+            except Exception as exc:
+                result = ToolResult(error=str(exc))
+                self.memory.add(Message.tool(str(result), call_id, name))
+                return result
+
+        gate = getattr(self, 'gate', None)
+        parallel = len(calls) > 1 and not (gate and gate.is_plan_mode())
+        start = 0
+        while start < len(calls):
+            end = start
+            while parallel and end < len(calls) and is_read_only(*calls[end][:2]):
+                end += 1
+            if end - start < 2:
+                name, args, call_id = calls[start]
+                self._selector.record_use(name)
+                yield name, args, await self._execute_with_retry(name, args, tool_call_id=call_id)
+                start += 1
+            else:
+                batch = calls[start:end]
+                emit('parallel_tools', count=len(batch), tools=[c[0] for c in batch[:6]])
+                results = await dispatch_tools_dag(make_tool_tasks(batch), run_read, limit=8)
+                for name, args, call_id in batch:
+                    yield name, args, results[call_id]
+                start = end
 
     # ------------------------------------------------------------------
     # Retry loop
     # ------------------------------------------------------------------
 
     async def _execute_with_retry(self, name: str, args: dict, tool_call_id: str):
-        from app.schema import ToolResult
         from app.activity import emit
 
         last_result = ToolResult(error="Unknown error")
@@ -660,11 +633,9 @@ tool or different arguments — DO NOT repeat the same failing call.
 
         for attempt in range(1, MAX_TOOL_RETRIES + 1):
             try:
-                logger.info(
-                    f"Tool call ({attempt}/{MAX_TOOL_RETRIES}): "
-                    f"{name}({self._fmt_args(args)})"
-                )
-                emit("tool_start", tool=name, args_preview=self._fmt_args(args)[:100],
+                preview = self._fmt_args(args)
+                logger.info(f"Tool call ({attempt}/{MAX_TOOL_RETRIES}): {name}({preview})")
+                emit("tool_start", tool=name, args_preview=preview[:100],
                      attempt=attempt, session_id=self._session_id or "")
 
                 allowed = await self.check_permission(name, args)
@@ -918,14 +889,12 @@ tool or different arguments — DO NOT repeat the same failing call.
         self._narration_nudges = self._plan_gate_nudges = 0
 
     async def cleanup(self) -> None:
-        # SHS Code FIX (one-shot leak regression): close the LLM backend's
-        # resources (aiohttp ClientSession / provider connections) BEFORE the
-        # event loop stops. Previously nothing in the agent cleanup chain
-        # called llm.cleanup_backend(), so every one-shot exit printed
-        # "Unclosed client session" + "Event loop is closed".
         try:
-            llm = getattr(self, "llm", None)
-            if llm is not None and hasattr(llm, "cleanup_backend"):
+            llm = getattr(self, 'llm', None)
+            from app.llm.llm import UniversalClient
+            keep_open = getattr(self, '_keep_llm_open', False) and isinstance(
+                getattr(llm, '_backend', None), UniversalClient)
+            if not keep_open and hasattr(llm, 'cleanup_backend'):
                 await llm.cleanup_backend()
         except Exception:
             pass

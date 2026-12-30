@@ -85,6 +85,7 @@ class LLMConfig(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
     profile_id:     Optional[str]  = None
+    api_mode: Literal['auto', 'chat', 'responses'] = 'auto'
     thinking_level: ThinkingLevel  = "default"
     thinking_support: Optional[bool] = None
     context_limit:  Optional[int]  = Field(default=None, gt=0)
@@ -107,6 +108,7 @@ class LLMConfig(BaseModel):
 
     def clear_profile(self) -> None:
         self.profile_id = None
+        self.api_mode = 'auto'
         self.thinking_level = 'default'
         self.thinking_support = None
         self.context_limit = None
@@ -118,7 +120,9 @@ class LLMConfig(BaseModel):
             return
         supported = self.thinking_support
         if supported is None:
-            supported = self.provider == 'openai' and self.model.startswith(('o1', 'o3', 'o4', 'gpt-5'))
+            from app.llm.responses import reasoning_model, split_endpoint
+            supported = (reasoning_model(self.model) or self.api_mode == 'responses'
+                         or split_endpoint(self.base_url or '')[1] == 'responses')
         if not supported or self.provider not in ('openai', 'openai-compat', 'universal'):
             raise ValueError('Thinking level unsupported or unknown for this model; use default.')
 
@@ -553,6 +557,7 @@ class Config:
                 "model": llm.model,
                 "base_url": llm.base_url,
                 'profile_id': llm.profile_id,
+                'api_mode': llm.api_mode,
                 'thinking_level': llm.thinking_level,
                 'thinking_support': llm.thinking_support,
                 'context_limit': llm.context_limit,

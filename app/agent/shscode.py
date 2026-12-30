@@ -307,7 +307,7 @@ class SHSCode(ToolCallAgent):
                 from app.tool.selector import ToolSelector
                 for proxy in self._mcp_proxies:
                     if self.tools.get(proxy.name) is proxy:
-                        self.tools._tools.pop(proxy.name)
+                        self.tools.remove(proxy.name)
                 self._mcp_proxies.clear()
                 self._selector = ToolSelector(tool_names=list(self.tools._tools))
             for client in getattr(self, "_mcp_clients", []) or []:

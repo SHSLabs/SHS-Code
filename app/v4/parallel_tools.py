@@ -11,16 +11,19 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List
 
 READ_ONLY_HINTS = {
-    "web_search", "crawl", "crawl4ai", "cross_session_search", "memory",
-    "code_search", "project_intel", "browser_read", "ask_human",
+    "web_search", "crawl", "crawl4ai", "cross_session_search", "code_search", "browser_read",
 }
 
 def is_read_only(name: str, args: Dict[str, Any] | None = None) -> bool:
     if name in READ_ONLY_HINTS:
         return True
-    if name in ("str_replace_editor", "editor", "file_read"):
-        cmd = ((args or {}).get("command") or "").lower()
-        return cmd in ("view", "read")
+    args = args or {}
+    if name == 'memory':
+        return args.get('action') in ('read_memory', 'read_user')
+    if name == 'project_intel':
+        return args.get('action', 'summary') in ('summary', 'architecture', 'entry', 'env', 'git')
+    if name in ('str_replace_editor', 'editor', 'file_read'):
+        return str(args.get('command', '')).lower() in ('view', 'read')
     return False
 
 @dataclass

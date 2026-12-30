@@ -275,7 +275,7 @@ class ProviderRegistry:
                 item['api_key'] = '********' if item.get('credential_reference') or item.get('api_key') else '-'
                 item.update(profile_id=item['name'], provider_kind=item['api_type'],
                             model_id=item.get('model'), output_limit=item.get('max_tokens'),
-                            streaming_support=item['api_type'] == 'openai-compat',
+                            streaming_support=item['api_type'] in ('openai', 'openai-compat'),
                             tool_call_support=True if item['api_type'] in ('openai', 'openai-compat', 'anthropic') else None)
                 out.append(item)
             return out
@@ -333,7 +333,9 @@ class ProviderRegistry:
             raise ValueError('Unknown or disabled provider profile.')
         llm = candidate.llm
         llm.model = model or llm.model
-        llm.max_tokens = min(8, llm.max_tokens)
+        from app.llm.responses import reasoning_model, split_endpoint
+        needs_room = reasoning_model(llm.model) or split_endpoint(llm.base_url or '')[1] == 'responses'
+        llm.max_tokens = min(256 if needs_room else 16, llm.max_tokens)
         result = dict(operation='connection', profile_id=llm.profile_id, model=llm.model)
         client = None
         try:
@@ -363,6 +365,9 @@ class ProviderRegistry:
             return dict(result, status='unsupported')
         ollama = kind == 'ollama'
         base = entry.get('base_url') or ('http://localhost:11434' if ollama else 'https://api.openai.com/v1')
+        if not ollama:
+            from app.llm.responses import split_endpoint
+            base = split_endpoint(base)[0]
         url = base.rstrip('/') + ('/api/tags' if ollama else '/models')
         headers = dict(entry.get('headers') or {})
         if entry.get('api_key'):
@@ -398,6 +403,7 @@ class ProviderRegistry:
         if api_type not in API_TYPES:
             raise ValueError('Unknown provider protocol.')
         llm.profile_id = e['name']
+        llm.api_mode = 'auto'
         llm.provider = 'universal' if api_type == 'openai-compat' else api_type
         llm.base_url = e.get('base_url') or None
         if api_type in ('google', 'gguf'):

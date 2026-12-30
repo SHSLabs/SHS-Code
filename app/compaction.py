@@ -224,8 +224,14 @@ def compact_messages(messages: List[dict], keep_last: int = 6,
     while i < len(messages) and messages[i].get("role") == "system":
         head.append(messages[i])
         i += 1
-    middle = messages[i:-keep_last]
-    recent = messages[-keep_last:]
+    boundary = len(messages) - keep_last
+    # A parallel call block can be larger than the entire recent window.
+    while i < boundary < len(messages) and messages[boundary].get('role') == 'tool':
+        boundary -= 1
+    if boundary <= i:
+        return messages, {'compacted': False, 'reason': 'no older complete turns'}
+    middle = messages[i:boundary]
+    recent = messages[boundary:]
 
     extracted = extract_structured(middle, plan_text=plan_text,
                                    task_state=task_state,
