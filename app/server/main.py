@@ -862,6 +862,122 @@ async def workspace_diff(mode: str = "unstaged", max_bytes: int = 200000):
             "truncated": truncated}
 
 
+class ProviderProfileRequest(BaseModel):
+    name: Optional[str] = None
+    display_name: Optional[str] = None
+    api_type: Optional[str] = None
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    model: Optional[str] = None
+    models: Optional[list[str]] = None
+    rpm: Optional[int] = None
+    timeout_s: Optional[int] = None
+    max_retries: Optional[int] = None
+    max_tokens: Optional[int] = None
+    temperature: Optional[float] = None
+    enabled: Optional[bool] = None
+    thinking_support: Optional[bool] = None
+    context_limit: Optional[int] = None
+
+
+class ProviderSwitchRequest(BaseModel):
+    model: Optional[str] = None
+    thinking_level: Optional[str] = None
+
+
+@app.get("/providers", dependencies=[Depends(require_api_key)])
+async def list_provider_profiles():
+    from app.config import Config
+    from app.providers import get_providers
+    registry = get_providers()
+    active = Config.get().llm
+    return {
+        'providers': registry.list(masked=True),
+        'active_profile': active.profile_id,
+        'active_model': active.model,
+        'thinking_level': active.thinking_level,
+    }
+
+
+@app.post("/providers", dependencies=[Depends(require_api_key)])
+async def add_provider_profile(req: ProviderProfileRequest):
+    from app.providers import get_providers
+    if not req.name:
+        raise HTTPException(400, 'Provider name is required.')
+    values = req.model_dump(exclude={'name'}, exclude_unset=True)
+    values.setdefault('api_type', 'openai-compat')
+    values.setdefault('base_url', '')
+    values.setdefault('model', '')
+    try:
+        get_providers().add(req.name, **values)
+        provider = next(item for item in get_providers().list(masked=True)
+                        if item['name'] == req.name.strip().lower())
+        return {'provider': provider, 'created': True}
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.put("/providers/{name}", dependencies=[Depends(require_api_key)])
+async def edit_provider_profile(name: str, req: ProviderProfileRequest):
+    from app.providers import get_providers
+    values = req.model_dump(exclude={'name'}, exclude_unset=True)
+    try:
+        get_providers().edit(name, **values)
+        provider = next((item for item in get_providers().list(masked=True)
+                         if item['name'] == name.strip().lower()), None)
+        return {'provider': provider, 'updated': True}
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/providers/{name}", dependencies=[Depends(require_api_key)])
+async def delete_provider_profile(name: str):
+    from app.config import Config
+    from app.providers import get_providers
+    if Config.get().llm.profile_id == name.strip().lower():
+        raise HTTPException(409, 'Switch away from this provider before removing it.')
+    if not get_providers().remove(name):
+        raise HTTPException(404, 'Provider not found.')
+    return {'deleted': True}
+
+
+@app.post("/providers/{name}/switch", dependencies=[Depends(require_api_key)])
+async def switch_provider_profile(name: str, req: ProviderSwitchRequest):
+    from app.config import Config
+    from app.llm.llm import LLM
+    cfg = Config.get()
+    try:
+        candidate = cfg.llm_candidate(profile_id=name, model=req.model,
+                                      thinking_level=req.thinking_level)
+        probe = LLM(cfg=candidate)
+    except (ValueError, ImportError, OSError) as exc:
+        raise HTTPException(400, str(exc)[:400]) from exc
+    try:
+        if not cfg.save_llm(candidate=candidate.llm):
+            raise HTTPException(500, 'Could not save provider settings.')
+        return {'switched': True, 'result': probe.backend_info()}
+    finally:
+        await probe.cleanup_backend()
+
+
+@app.post("/providers/{name}/test", dependencies=[Depends(require_api_key)])
+async def test_provider_profile(name: str, req: ProviderSwitchRequest = ProviderSwitchRequest()):
+    from app.providers import get_providers
+    try:
+        return await get_providers().test_connection(name, req.model)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/providers/{name}/models", dependencies=[Depends(require_api_key)])
+async def list_provider_models(name: str):
+    from app.providers import get_providers
+    try:
+        return {'profile_id': name.strip().lower(), 'models': get_providers().models_for(name)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/config", dependencies=[Depends(require_api_key)])
 async def get_config():
     """v4.0.1 (mission §14 — GUI Settings panel): effective configuration.

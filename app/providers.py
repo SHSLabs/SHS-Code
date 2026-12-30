@@ -210,6 +210,36 @@ class ProviderRegistry:
         logger.info(f"[Providers] registered provider: {name} ({api_type})")
         return entry
 
+    def edit(self, name: str, **changes: Any) -> Dict[str, Any]:
+        """Update editable profile fields while preserving omitted credentials."""
+        current = self.get(name)
+        if not current:
+            raise ValueError(f"No provider named {name}.")
+        allowed = {
+            'api_type', 'base_url', 'api_key', 'model', 'models', 'rpm',
+            'timeout_s', 'max_retries', 'headers', 'max_tokens', 'temperature',
+            'enabled', 'extra_api_keys', 'thinking_support', 'context_limit',
+            'display_name',
+        }
+        values = {key: value for key, value in changes.items() if key in allowed}
+        values.setdefault('api_key', current.get('api_key', ''))
+        values.setdefault('extra_api_keys', current.get('extra_api_keys', []))
+        values.setdefault('headers', current.get('headers', {}))
+        values.setdefault('models', current.get('models', []))
+        values.setdefault('display_name', current.get('display_name', name))
+        values.setdefault('api_type', current['api_type'])
+        values.setdefault('base_url', current.get('base_url', ''))
+        values.setdefault('model', current.get('model', ''))
+        values.setdefault('rpm', current.get('rpm', 0))
+        values.setdefault('timeout_s', current.get('timeout_s', 1800))
+        values.setdefault('max_retries', current.get('max_retries', 6))
+        values.setdefault('max_tokens', current.get('max_tokens', 4096))
+        values.setdefault('temperature', current.get('temperature', 0.0))
+        values.setdefault('enabled', current.get('enabled', True))
+        values.setdefault('thinking_support', current.get('thinking_support'))
+        values.setdefault('context_limit', current.get('context_limit'))
+        return self.add(name, **values)
+
     def remove(self, name: str) -> bool:
         name = name.strip().lower()
         with self._lock:

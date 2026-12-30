@@ -316,6 +316,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
     <div class="nav-item" data-panel="sessions"><span class="ic">◷</span>Sessions</div>
     <div class="nav-item" data-panel="logs"><span class="ic">≣</span>Logs</div>
     <div class="nav-item" data-panel="memory"><span class="ic">◈</span>Memory</div>
+    <div class="nav-item" data-panel="providers"><span class="ic">◇</span>Providers</div>
     <div class="nav-item" data-panel="settings"><span class="ic">⚙</span>Settings</div>
     <div class="nav-item" data-panel="help"><span class="ic">?</span>Help / Guide</div>
   </div>
@@ -647,6 +648,64 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
     </div>
   </div>
 
+  <!-- ══════════ PROVIDERS ══════════ -->
+  <div class="panel" id="panel-providers">
+    <div class="grid cols2">
+      <div class="card">
+        <h3>Saved Providers &amp; Models</h3>
+        <p class="muted" style="margin-bottom:10px">
+          Keys are stored in the protected secrets store and only masked metadata is returned.
+        </p>
+        <div class="row" style="margin-bottom:10px">
+          <input id="provider-switch-model" placeholder="model override (optional)" style="flex:1">
+          <select id="provider-switch-thinking" title="Thinking level">
+            <option value="default">Thinking: default</option>
+            <option value="low">Thinking: low</option>
+            <option value="medium">Thinking: medium</option>
+            <option value="high">Thinking: high</option>
+          </select>
+        </div>
+        <div id="provider-list"><div class="empty">Loading providers…</div></div>
+      </div>
+      <div class="card">
+        <h3 id="provider-form-title">Add Provider</h3>
+        <p class="muted" style="margin-bottom:10px">Create or edit a profile. Leave API key blank when editing to keep the existing key.</p>
+        <div class="grid cols2" style="gap:8px">
+          <input id="provider-name" placeholder="profile id (my-nim)">
+          <input id="provider-display" placeholder="display name (optional)">
+          <select id="provider-type">
+            <option value="openai-compat">OpenAI-compatible</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="google">Google</option>
+            <option value="mistral">Mistral</option>
+            <option value="ollama">Ollama</option>
+            <option value="gguf">GGUF</option>
+            <option value="huggingface">Hugging Face</option>
+            <option value="bedrock">Bedrock</option>
+          </select>
+          <input id="provider-base" placeholder="base URL (https://…/v1)">
+          <input id="provider-model" placeholder="default model">
+          <input id="provider-models" placeholder="known models, comma-separated">
+          <input id="provider-key" type="password" placeholder="API key (never displayed)">
+          <select id="provider-thinking">
+            <option value="">Thinking: adapter default</option>
+            <option value="true">Thinking: supported</option>
+            <option value="false">Thinking: unsupported</option>
+          </select>
+          <input id="provider-context" type="number" min="1" placeholder="context limit (optional)">
+          <input id="provider-output" type="number" min="1" placeholder="max output tokens">
+        </div>
+        <label class="row muted" style="margin:10px 0"><input id="provider-enabled" type="checkbox" checked> Enabled</label>
+        <div class="row">
+          <button class="primary" onclick="saveProvider()">Save provider</button>
+          <button onclick="resetProviderForm()">Clear</button>
+          <span id="provider-result" class="muted"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ══════════ SETTINGS ══════════ -->
   <div class="panel" id="panel-settings">
     <div class="grid cols2">
@@ -862,7 +921,7 @@ function statusBadge(st) {
 /* ── Navigation ── */
 const PANELS = {dashboard:'Dashboard', agent:'Agent', tasks:'Tasks', team103:'Team103',
   workspace:'Workspace', terminal:'Terminal', git:'Git', github:'GitHub', qa:'QA',
-  sessions:'Sessions', logs:'Logs', memory:'Memory', settings:'Settings', help:'Help / Guide'};
+  sessions:'Sessions', logs:'Logs', memory:'Memory', providers:'Providers & Models', settings:'Settings', help:'Help / Guide'};
 
 /* ── Navigation slide/hide (user-requested) ──
    Toggle via the ☰ top-bar button, the edge tab, or Ctrl/Cmd+B.
@@ -1576,6 +1635,98 @@ LOADERS.memory = async () => {
      <span class="v" style="flex:1;padding-left:10px;white-space:pre-wrap">${esc((m.content||'').slice(0,300))}</span></div>`
   ).join('') || '<div class="empty">No long-term memories yet.</div>';
 };
+
+/* ════════════════════════ PROVIDERS ════════════════════════ */
+let providerCache = [];
+let providerEditing = null;
+function providerValue(id) { return ($(id).value || '').trim(); }
+function providerError(r, fallback) { return r.detail || r.__error || r.error || fallback; }
+function renderProviders(data) {
+  providerCache = data.providers || [];
+  $('provider-list').innerHTML = providerCache.length ? `<table><thead><tr>
+    <th>Profile</th><th>Type / Model</th><th>Key</th><th>State</th><th>Actions</th>
+  </tr></thead><tbody>${providerCache.map(p => `<tr>
+    <td><b>${esc(p.display_name || p.name)}</b><br><span class="muted">${esc(p.name)}</span></td>
+    <td>${esc(p.api_type)}<br>${esc(p.model || 'no model')}</td>
+    <td>${esc(p.api_key || '-')}</td>
+    <td>${p.name === data.active_profile ? statusBadge('active') : (p.enabled ? statusBadge('ready') : statusBadge('disabled'))}</td>
+    <td><div class="row"><button class="sm primary" onclick="switchProvider('${esc(p.name)}')">Switch</button>
+      <button class="sm" onclick="editProvider('${esc(p.name)}')">Edit</button>
+      <button class="sm" onclick="testProvider('${esc(p.name)}')">Test</button>
+      <button class="sm danger" onclick="deleteProvider('${esc(p.name)}')">Delete</button></div></td>
+  </tr>`).join('')}</tbody></table>` : '<div class="empty">No saved providers. Add one on the right.</div>';
+  if (data.active_profile) $('provider-result').textContent = `Active: ${data.active_profile} · ${data.active_model || ''} · thinking ${data.thinking_level || 'default'}`;
+}
+LOADERS.providers = async () => {
+  const data = await api('/providers');
+  if (data.providers) renderProviders(data);
+  else $('provider-result').textContent = providerError(data, 'Could not load providers');
+};
+function resetProviderForm() {
+  providerEditing = null;
+  $('provider-form-title').textContent = 'Add Provider';
+  $('provider-name').disabled = false;
+  ['provider-name','provider-display','provider-base','provider-model','provider-models','provider-key','provider-context','provider-output'].forEach(id => $(id).value = '');
+  $('provider-type').value = 'openai-compat';
+  $('provider-thinking').value = '';
+  $('provider-enabled').checked = true;
+}
+function editProvider(name) {
+  const p = providerCache.find(item => item.name === name);
+  if (!p) return;
+  providerEditing = name;
+  $('provider-form-title').textContent = `Edit ${name}`;
+  $('provider-name').value = p.name; $('provider-name').disabled = true;
+  $('provider-display').value = p.display_name || '';
+  $('provider-type').value = p.api_type || 'openai-compat';
+  $('provider-base').value = p.base_url || '';
+  $('provider-model').value = p.model || '';
+  $('provider-models').value = (p.models || []).join(', ');
+  $('provider-key').value = '';
+  $('provider-context').value = p.context_limit || '';
+  $('provider-output').value = p.output_limit || p.max_tokens || '';
+  $('provider-thinking').value = p.thinking_support === true ? 'true' : p.thinking_support === false ? 'false' : '';
+}
+function providerPayload() {
+  const body = {display_name: providerValue('provider-display'), api_type: $('provider-type').value,
+    base_url: providerValue('provider-base'), model: providerValue('provider-model'),
+    models: providerValue('provider-models').split(',').map(v => v.trim()).filter(Boolean),
+    enabled: $('provider-enabled').checked};
+  const key = providerValue('provider-key');
+  if (key) body.api_key = key;
+  const context = Number(providerValue('provider-context'));
+  const output = Number(providerValue('provider-output'));
+  if (Number.isSafeInteger(context) && context > 0) body.context_limit = context;
+  if (Number.isSafeInteger(output) && output > 0) body.max_tokens = output;
+  if ($('provider-thinking').value) body.thinking_support = $('provider-thinking').value === 'true';
+  return body;
+}
+async function saveProvider() {
+  const name = providerValue('provider-name');
+  if (!name) { $('provider-result').textContent = 'Profile id is required'; return; }
+  const path = providerEditing ? `/providers/${encodeURIComponent(providerEditing)}` : '/providers';
+  const opts = {method: providerEditing ? 'PUT' : 'POST', body: JSON.stringify({...providerPayload(), ...(providerEditing ? {} : {name})})};
+  const r = await api(path, opts).catch(e => ({detail: e.message}));
+  $('provider-result').textContent = r.created || r.updated ? '✓ provider saved' : providerError(r, 'Save failed');
+  if (r.created || r.updated) { resetProviderForm(); await LOADERS.providers(); }
+}
+async function switchProvider(name) {
+  const body = {thinking_level: $('provider-switch-thinking').value};
+  const model = providerValue('provider-switch-model'); if (model) body.model = model;
+  const r = await apiPost(`/providers/${encodeURIComponent(name)}/switch`, body).catch(e => ({detail: e.message}));
+  $('provider-result').textContent = r.switched ? `✓ active: ${name}` : providerError(r, 'Switch failed');
+  if (r.switched) { await LOADERS.providers(); await LOADERS.settings(); }
+}
+async function testProvider(name) {
+  const r = await apiPost(`/providers/${encodeURIComponent(name)}/test`, {}).catch(e => ({detail: e.message}));
+  $('provider-result').textContent = r.status ? `${name}: ${r.status}${r.error ? ` (${r.error})` : ''}` : providerError(r, 'Test failed');
+}
+async function deleteProvider(name) {
+  if (!confirm(`Remove provider ${name}?`)) return;
+  const r = await api(`/providers/${encodeURIComponent(name)}`, {method:'DELETE'}).catch(e => ({detail: e.message}));
+  $('provider-result').textContent = r.deleted ? '✓ provider removed' : providerError(r, 'Delete failed');
+  if (r.deleted) { resetProviderForm(); await LOADERS.providers(); }
+}
 
 /* ═════════════════════════ SETTINGS ═════════════════════════ */
 LOADERS.settings = async () => {
