@@ -19,7 +19,7 @@ Each role:
 
 Event hooks
 ───────────
-Pass callables to on_stage_start / on_stage_complete / on_stage_error to
+Pass callables to on_stage_start / on_stage_complete / on_stage_error / on_stage_skipped to
 receive live events without subclassing. All hooks are async-safe (run via
 asyncio.create_task) so they never block the pipeline.
 
@@ -138,6 +138,7 @@ class MultiAgentOrchestrator:
         on_stage_start:      Optional[Callable[..., object]]       = None,
         on_stage_complete:   Optional[Callable[..., object]]       = None,
         on_stage_error:      Optional[Callable[..., object]]       = None,
+        on_stage_skipped:    Callable[..., object] | None          = None,
     ) -> None:
         self.mode      = mode
         self._explicit_pipeline = pipeline is not None
@@ -153,6 +154,7 @@ class MultiAgentOrchestrator:
         self.gate      = PermissionGate(mode=mode)
         self._on_stage_start    = on_stage_start
         self._on_stage_complete = on_stage_complete
+        self._on_stage_skipped = on_stage_skipped
         self._on_stage_error    = on_stage_error  # v3.1: was accepted but never stored -> AttributeError on any role failure
         self._hook_tasks: list[asyncio.Task] = []  # Fix: store hook tasks to prevent GC
 
@@ -242,6 +244,7 @@ class MultiAgentOrchestrator:
                     pipeline_result.stages.append(PipelineStageResult(
                         role_name=role_name, status="skipped",
                         output=skip_msg, duration_s=0.0))
+                    await self._fire_hook(self._on_stage_skipped, role_name, skip_msg)
                     await self.db.log_message(session_id, role_name, skip_msg[:2048])
                     return
 

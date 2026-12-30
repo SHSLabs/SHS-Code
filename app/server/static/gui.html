@@ -348,11 +348,19 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
 .ft-item[aria-current=true] { background:var(--bg3); color:var(--accent); }
 #term-in input, #term-cwd, #panel-git input, #panel-git .card, #panel-team103 input { min-width:0; max-width:100%; }
 #term-tools { padding:10px; }
-#term-cwd { flex:1; }
-#term-out { overflow-wrap:anywhere; }
+#term-cwd { flex:1 1 100px; }
+#term-out, #term-state { overflow-wrap:anywhere; min-width:0; }
+#term-out { min-height:100px; }
 #git-status code { flex:1; min-width:0; white-space:pre-wrap; }
 #git-status .row { padding:5px 0; border-bottom:1px solid var(--border); }
 #pipeline-goal { width:100%; margin:10px 0; }
+#pipeline-result { margin-top:10px; }
+#pipeline-live { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); margin-top:10px; gap:12px; }
+#pipeline-live section { min-width:0; border-top:1px solid var(--border); padding-top:10px; }
+#pipeline-live h4 { font-size:13px; margin-bottom:8px; }
+#pipeline-live summary { flex-wrap:wrap; }
+#pipeline-live pre { font:12px/1.6 var(--mono); }
+#pipeline-debug { margin:8px 0; }
 @media (max-width:820px) {
   #ws-layout, #ws-diff-layout, #agent-layout { flex-direction:column; }
   #file-tree, #diff-file-list { width:100%; min-width:0; max-height:40%; }
@@ -550,6 +558,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
       <div class="row">
         <select id="pipeline-mode" aria-label="Pipeline mode"><option value="plan">Plan</option><option value="build">Build · auto-approve</option></select>
         <button class="primary" id="pipeline-run" onclick="runPipeline()">Run pipeline</button>
+        <button id="pipeline-stop" disabled>Stop pipeline</button>
         <span class="muted">Separate run without Agent chat context, tool blocks or interactive approvals.</span>
       </div>
       <div id="pipeline-result" role="status"></div>
@@ -656,10 +665,15 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
   <div class="panel" id="panel-terminal">
     <div id="term-box">
       <div id="term-tools" class="row">
-        <label for="term-cwd">Directory</label><input id="term-cwd" value="." spellcheck="false">
+        <select id="term-mode" aria-label="Terminal mode" onchange="termControls('')">
+          <option value="pty">Persistent shell</option><option value="exec">One command</option>
+        </select>
+        <label for="term-cwd">Start in</label><input id="term-cwd" value="." spellcheck="false">
+        <button class="sm" id="term-connect" onclick="toggleShell()">Start shell</button>
+        <button class="sm" id="term-interrupt" disabled onclick="shellInput('\x03')">Interrupt</button>
         <button class="sm" onclick="$('term-out').replaceChildren()">Clear output</button>
         <span id="term-state" role="status"></span>
-        <span class="muted">Server shell · fresh process per command · 60s limit · ↑/↓ history</span>
+        <span class="muted">Server access · not sandboxed</span>
       </div>
       <div id="term-out" role="log"></div>
       <div id="term-in">
@@ -956,7 +970,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         <li><b>Tasks</b> — the history of jobs with their real status; click one to see its plan as a diagram.</li>
         <li><b>Multi-agent · Team103</b> — run selected roles and inspect each result, or use the separate Team103 worker flow.</li>
         <li><b>Workspace</b> — browse projects, artifacts, visual tasks and Git changes. Edit UTF-8 text up to 200,000 bytes. Right-click a tree item or press Shift+F10 for path and terminal actions.</li>
-        <li><b>Terminal</b> — run commands on the server. Set a workspace starting directory; this is not a sandbox or persistent shell.</li>
+        <li><b>Terminal</b> — Persistent shell keeps the same POSIX shell until closed or disconnected. Ctrl+C interrupts, Ctrl+D sends EOF. One command runs independently with a 60s limit. Neither is sandboxed.</li>
         <li><b>Git</b> — stage or unstage files, review diffs, commit staged or all changes, branch, push and pull.</li>
         <li><b>GitHub</b> — the agent's GitHub identity, plus creating/listing pull requests and issues.</li>
         <li><b>QA</b> — run the same verification the agent uses (build, tests, lint) yourself.</li>
@@ -1241,10 +1255,13 @@ function setBrowserState(state, provider, url) {
   probe.src = remote;
 })();
 
-function wsUrl(sessionId) {
+function socketUrl(path) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const key = API_KEY ? `?api_key=${encodeURIComponent(API_KEY)}` : '';
-  return `${proto}//${location.host}/ws/chat/${encodeURIComponent(sessionId)}${key}`;
+  return `${proto}//${location.host}/ws/${path}${key}`;
+}
+function wsUrl(sessionId) {
+  return socketUrl(`chat/${encodeURIComponent(sessionId)}`);
 }
 function agentConnect(sessionId) {
   clearTimeout(reconnectTimer);
@@ -1718,7 +1735,7 @@ async function taskDetail(taskId) {
 }
 
 /* ═════════════════════════ TEAM103 ═════════════════════════ */
-async function runPipeline() {
+function runPipeline() {
   const goal = $('pipeline-goal').value.trim();
   const mode = $('pipeline-mode').value;
   const roles = [...document.querySelectorAll('#pipeline-roles :checked')].map(el => el.value);
@@ -1727,22 +1744,84 @@ async function runPipeline() {
   if (mode === 'build' && !confirm('Run with auto-approved tools outside Agent chat?')) return;
   const controls = document.querySelectorAll('#pipeline-roles input, #pipeline-mode, #pipeline-goal, #pipeline-run');
   controls.forEach(el => el.disabled = true);
-  result.textContent = 'Running: ' + roles.join(' → ');
-  const data = await apiPost('/multi-agent', {goal, mode, roles}).catch(e => ({error:e.message}));
-  controls.forEach(el => el.disabled = false);
-  const p = data.pipeline;
-  if (!p) { result.textContent = providerError(data, 'Pipeline unavailable'); return; }
-  const reviewed = p.stages.some(s => s.role_name === 'qa' && s.status === 'completed');
-  const verdict = !reviewed && p.verdict === 'approved' ? 'Completed without QA' : p.verdict;
-  result.textContent = `${p.pipeline_id} · ${verdict} · ${p.total_duration_s.toFixed(1)}s`;
-  for (const stage of p.stages) {
+  result.innerHTML = `<div id="pipeline-status">Connecting…</div><div id="pipeline-live">
+    <section id="pipeline-plan"><h4>Planning</h4></section>
+    <section id="pipeline-diagnostics"><h4>Debug</h4><div class="muted" id="pipeline-issues"></div>
+      <button id="pipeline-debug" class="sm" disabled>Draft in Agent</button></section>
+    <section id="pipeline-review"><h4>Review</h4></section></div>`;
+  const status = $('pipeline-status'), stop = $('pipeline-stop');
+  const panels = {product_manager:'plan', architect:'plan', engineer:'diagnostics', qa:'review'};
+  const stages = new Map();
+  for (const role of roles) {
     const detail = document.createElement('details');
     detail.className = 'g';
-    detail.open = stage.status !== 'completed';
-    detail.innerHTML = `<summary>${esc(stage.role_name)} · ${statusBadge(stage.status)} · ${stage.duration_s.toFixed(1)}s</summary><pre></pre>`;
-    detail.querySelector('pre').textContent = stage.output;
-    result.append(detail);
+    detail.innerHTML = '<summary></summary><pre></pre>';
+    $('pipeline-' + panels[role]).append(detail);
+    stages.set(role, {detail, status:'queued', output:''});
   }
+  for (const id of ['plan','review']) {
+    const panel = $('pipeline-' + id);
+    if (!panel.querySelector('details')) panel.append('Not selected');
+  }
+  function render(verdict) {
+    const issues = [];
+    for (const [role, stage] of stages) {
+      const {detail, status, duration_s, output} = stage;
+      const time = duration_s == null ? '' : ` · ${duration_s.toFixed(1)}s`;
+      detail.querySelector('summary').innerHTML = `${esc(role.replaceAll('_',' '))} ${statusBadge(status)}${time}`;
+      detail.querySelector('pre').textContent = output;
+      if (['error','skipped','interrupted','timeout'].includes(status)) issues.push(`${role}: ${status}`);
+    }
+    if (verdict === 'rework') issues.push('QA requested rework');
+    $('pipeline-issues').textContent = issues.join(' · ') || 'No failures reported';
+    $('pipeline-debug').disabled = ![...stages.values()].some(s => s.output);
+  }
+  $('pipeline-debug').onclick = () => {
+    if (runActive) { alert('Finish the current run first.'); return; }
+    const input = $('chat-input');
+    if (input.value.trim() && !confirm('Replace the current draft?')) return;
+    $('agent-mode').value = 'plan';
+    $('agent-detach').checked = false;
+    const evidence = [...stages].map(([role,s]) => `${role} (${s.status}):\n${s.output}`).join('\n\n');
+    input.value = `Debug this pipeline and propose a fix. Goal: ${goal}\n${status.textContent}\n\n${evidence}`;
+    openPanel('agent', 'chat-input');
+  };
+  render();
+  const socket = new WebSocket(socketUrl('multi-agent/run'));
+  socket.onopen = () => {
+    status.textContent = 'Running';
+    socket.send(JSON.stringify({goal, mode, roles}));
+    stop.disabled = false;
+  };
+  stop.onclick = () => {
+    stop.disabled = true;
+    status.textContent = 'Stopping…';
+    socket.send(JSON.stringify({type:'cancel'}));
+  };
+  function finish(message, verdict) {
+    socket.onclose = null;
+    stop.disabled = true;
+    controls.forEach(el => el.disabled = false);
+    status.textContent = message;
+    for (const s of stages.values()) {
+      if (['queued','running'].includes(s.status)) s.status = verdict === 'timeout' ? 'timeout' : 'interrupted';
+    }
+    render(verdict);
+  }
+  socket.onmessage = event => {
+    const frame = JSON.parse(event.data);
+    if (frame.type === 'stage') {
+      const stage = stages.get(frame.role_name);
+      Object.assign(stage, frame);
+      if (frame.output) stage.detail.open = frame.status !== 'completed' || frame.role_name !== 'engineer';
+      render();
+    } else if (frame.type === 'complete') {
+      const p = frame.pipeline;
+      for (const stage of p.stages) Object.assign(stages.get(stage.role_name), stage);
+      finish(`${p.pipeline_id} · ${p.verdict} · ${p.total_duration_s.toFixed(1)}s`, p.verdict);
+    } else finish(frame.type === 'cancelled' ? 'Cancelled' : frame.message);
+  };
+  socket.onclose = () => finish('Disconnected. Check local access or API key.');
 }
 async function team103Run() {
   const goal = $('t103-goal').value.trim();
@@ -2148,12 +2227,77 @@ function fmtSize(n) { return n > 1048576 ? (n/1048576).toFixed(1)+'M' : n > 1024
 /* ═════════════════════════ TERMINAL ═════════════════════════ */
 const termHistory = [];
 let termIndex = 0, termDraft = '';
+let shell = null;
+function termControls(status) {
+  const persistent = $('term-mode').value === 'pty';
+  $('term-state').textContent = status;
+  $('term-mode').disabled = $('term-cwd').disabled = !!shell;
+  $('term-connect').hidden = $('term-interrupt').hidden = !persistent;
+  $('term-connect').textContent = shell ? 'Close shell' : 'Start shell';
+  $('term-interrupt').disabled = !shell || shell.readyState !== WebSocket.OPEN;
+  $('term-run').disabled = !!shell && $('term-interrupt').disabled;
+}
+function shellSize() {
+  const box = $('term-out');
+  return {cols:Math.max(10, Math.floor((box.clientWidth - 28) / 7.6)),
+          rows:Math.max(2, Math.floor((box.clientHeight - 28) / 18.75))};
+}
+new ResizeObserver(() => {
+  if (shell?.readyState === WebSocket.OPEN && $('term-out').clientWidth)
+    shell.send(JSON.stringify({type:'resize', ...shellSize()}));
+}).observe($('term-out'));
+function shellInput(data) {
+  if (shell?.readyState === WebSocket.OPEN) shell.send(JSON.stringify({type:'input', data}));
+}
+function toggleShell(firstLine) {
+  if (shell) {
+    shell.close();
+    shell = null;
+    termControls('Closed');
+    return;
+  }
+  const socket = shell = new WebSocket(socketUrl('terminal/pty'));
+  const out = $('term-out');
+  termControls('Connecting…');
+  socket.onopen = () => socket.send(JSON.stringify({cwd:$('term-cwd').value || '.', ...shellSize()}));
+  socket.onmessage = event => {
+    if (socket !== shell) return;
+    const frame = JSON.parse(event.data);
+    if (frame.type === 'ready') {
+      termControls('Connected');
+      if (out.hasChildNodes()) out.append('\n');
+      if (firstLine) shellInput(firstLine);
+      $('term-input').focus();
+    } else if (frame.type === 'output') {
+      out.append(frame.data.replaceAll('\r', ''));
+      if (out.textContent.length > 262144) out.textContent = out.textContent.slice(-196608);
+      out.scrollTop = out.scrollHeight;
+    } else {
+      shell = null;
+      termControls(frame.type === 'exit' ? `Shell exit ${frame.returncode}` : frame.message);
+    }
+  };
+  socket.onclose = () => {
+    if (socket !== shell) return;
+    shell = null;
+    termControls('Disconnected. Check local access or API key.');
+  };
+}
 function openTerminal(path = $('ws-project').value) {
+  if (shell && path !== $('term-cwd').value) {
+    if (!confirm('Close the running shell to change starting directory?')) return;
+    toggleShell();
+  }
   $('term-cwd').value = path;
   openPanel('terminal', 'term-input');
 }
 function termKey(e) {
   if (e.isComposing) return;
+  if (shell && e.ctrlKey && ['c','d'].includes(e.key) && e.target.selectionStart === e.target.selectionEnd) {
+    e.preventDefault();
+    shellInput(e.key === 'c' ? '\x03' : '\x04');
+    return;
+  }
   if (e.key === 'Enter') { termExec(); return; }
   if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
   e.preventDefault();
@@ -2163,15 +2307,21 @@ function termKey(e) {
 }
 async function termExec() {
   const input = $('term-input');
-  const command = input.value.trim();
+  const persistent = $('term-mode').value === 'pty';
+  const command = persistent ? input.value : input.value.trim();
   const cwd = $('term-cwd').value || '.';
-  if (!command || $('term-run').disabled) return;
-  $('term-run').disabled = true;
-  $('term-state').textContent = 'Running…';
+  if ((!command && !shell) || $('term-run').disabled) return;
   input.value = '';
-  termHistory.push(command);
+  if (command) termHistory.push(command);
   if (termHistory.length > 100) termHistory.shift();
   termIndex = termHistory.length;
+  if (persistent) {
+    if (shell) shellInput(command + '\n');
+    else toggleShell(command + '\n');
+    return;
+  }
+  $('term-mode').disabled = $('term-run').disabled = true;
+  $('term-state').textContent = 'Running…';
   const out = $('term-out');
   out.append(`\n[${cwd}] $ ${command}\n`);
   out.scrollTop = out.scrollHeight;
@@ -2186,7 +2336,7 @@ async function termExec() {
   }
   out.append(`\n${status}${r.truncated ? ' · output truncated' : ''}\n`);
   $('term-state').textContent = status;
-  $('term-run').disabled = false;
+  $('term-mode').disabled = $('term-run').disabled = false;
   out.scrollTop = out.scrollHeight;
 }
 

@@ -1360,6 +1360,48 @@ class TerminalRequest(BaseModel):
     cwd: str = '.'
 
 
+async def _gui_socket(ws: WebSocket) -> bool:
+    origin = ws.headers.get('origin')
+    scheme = 'https' if ws.url.scheme == 'wss' else 'http'
+    if origin is not None and origin != f'{scheme}://{ws.url.netloc}':
+        await ws.close(code=1008)
+        return False
+    if not _API_KEY and (ws.url.hostname not in ('localhost', '127.0.0.1', '::1')
+                         or not ws.client or ws.client.host not in ('127.0.0.1', '::1')):
+        await ws.close(code=1008)
+        return False
+    if not await _auth_ws(ws):
+        await ws.close(code=4001)
+        return False
+    await ws.accept()
+    return True
+
+
+@app.websocket('/ws/terminal/pty')
+async def terminal_socket(ws: WebSocket):
+    from app.server.terminal import run_terminal
+
+    if not await _gui_socket(ws):
+        return
+    try:
+        try:
+            frame = await ws.receive_json()
+            if not isinstance(frame, dict) or not isinstance(frame.get('cwd', '.'), str):
+                raise TypeError('Invalid terminal request.')
+            cwd = _workspace_path(frame.get('cwd', '.'))
+            if not cwd.is_dir():
+                raise ValueError('Select a workspace directory.')
+            await run_terminal(ws, cwd, frame)
+        except (KeyError, TypeError):
+            await ws.send_json({'type': 'error', 'message': 'Expected a JSON terminal event.'})
+        except (HTTPException, ValueError, OSError) as exc:
+            message = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            await ws.send_json({'type': 'error', 'message': message[:300]})
+        await ws.close()
+    except WebSocketDisconnect:
+        pass
+
+
 @app.post("/terminal/exec", dependencies=[Depends(require_api_key)])
 async def terminal_exec(req: TerminalRequest):
     if not req.command.strip():
@@ -1678,24 +1720,94 @@ class MultiAgentRequest(BaseModel):
 
 @app.post("/multi-agent", dependencies=[Depends(require_api_key)])
 async def run_multi_agent(req: MultiAgentRequest):
+    result = await _run_pipeline(req.goal, req.mode, pipeline=req.roles)
+    return {'result': result.to_summary(), 'pipeline': result}
+
+
+async def _run_pipeline(goal: str, mode: str, **options):
     from app.agent.orchestrator import MultiAgentOrchestrator
-    mode = AgentMode.PLAN if req.mode.lower() == "plan" else AgentMode.BUILD
-    # SHS Code FIX: req.roles was accepted but never passed — custom-role
-    # requests silently got the default PM→Architect→Engineer→QA pipeline.
-    # The orchestrator's SessionDB is also closed now (one open sqlite
-    # connection leaked per request).
     from app.exceptions import OrchestratorError
-    if not req.goal.strip() or req.mode.lower() not in ('build', 'plan'):
+
+    if not goal.strip() or mode.lower() not in ('build', 'plan'):
         raise HTTPException(400, 'Provide a goal and select build or plan mode.')
+    agent_mode = AgentMode.PLAN if mode.lower() == 'plan' else AgentMode.BUILD
     try:
-        orchestrator = MultiAgentOrchestrator(mode=mode, pipeline=req.roles)
+        orchestrator = MultiAgentOrchestrator(mode=agent_mode, **options)
         try:
-            pipeline = await orchestrator.run_pipeline(req.goal)
+            return await orchestrator.run_pipeline(goal)
         finally:
             orchestrator.db.close()
     except OrchestratorError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {'result': pipeline.to_summary(), 'pipeline': pipeline}
+
+
+async def _stream_pipeline(ws: WebSocket, req: MultiAgentRequest):
+    events = asyncio.Queue()
+
+    def stage(status):
+        def publish(role, output=''):
+            events.put_nowait({'type': 'stage', 'role_name': role, 'status': status, 'output': output})
+        return publish
+
+    async def produce():
+        try:
+            result = await _run_pipeline(
+                req.goal, req.mode, pipeline=req.roles,
+                on_stage_start=stage('running'), on_stage_complete=stage('completed'),
+                on_stage_error=stage('error'), on_stage_skipped=stage('skipped'))
+            events.put_nowait({'type': 'complete', 'pipeline': result.model_dump()})
+        except HTTPException as exc:
+            events.put_nowait({'type': 'error', 'message': exc.detail})
+        except Exception:  # noqa: BLE001 - finish the stream even on unexpected provider failures
+            logger.exception('Pipeline execution failed')
+            events.put_nowait({'type': 'error', 'message': 'Pipeline execution failed.'})
+
+    run = asyncio.create_task(produce())
+    try:
+        while True:
+            event = await events.get()
+            await ws.send_json(event)
+            if event['type'] != 'stage':
+                return
+    finally:
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+
+
+@app.websocket('/ws/multi-agent/run')
+async def pipeline_socket(ws: WebSocket):
+    if not await _gui_socket(ws):
+        return
+    try:
+        try:
+            req = MultiAgentRequest.model_validate(await ws.receive_json())
+            if not req.roles or 'mode' not in req.model_fields_set:
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            await ws.send_json({'type': 'error', 'message': 'Provide goal, roles and mode.'})
+            await ws.close()
+            return
+
+        stream = asyncio.create_task(_stream_pipeline(ws, req))
+        control = asyncio.create_task(ws.receive_json())
+        try:
+            done, _ = await asyncio.wait((stream, control), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stream.cancel()
+            control.cancel()
+            await asyncio.gather(stream, control, return_exceptions=True)
+        if stream in done:
+            stream.result()
+        else:
+            try:
+                cancel = control.result() == {'type': 'cancel'}
+            except (KeyError, ValueError, TypeError):
+                cancel = False
+            await ws.send_json({'type': 'cancelled'} if cancel else {
+                'type': 'error', 'message': 'Unexpected control event.'})
+        await ws.close()
+    except WebSocketDisconnect:
+        pass
 
 
 class Team103Request(BaseModel):

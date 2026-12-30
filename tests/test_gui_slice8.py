@@ -113,6 +113,7 @@ def page(gui):
             if "Executable doesn't exist" in str(exc):
                 pytest.skip('Chromium not installed')
             raise
+        sock.listen()  # Queue browser connections while Uvicorn finishes startup.
         thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
         thread.start()
         try:

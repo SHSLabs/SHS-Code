@@ -1,13 +1,13 @@
 # SHS-Code Transformation Checklist
 
-## Slice 8 — current assessment (2026-12-30)
+## Slice 9 — current assessment (2026-12-31)
 
-**15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** Only the 15 rows below count. A working subfeature does not make a whole platform complete. `PARTIAL` includes both tested behavior and a named gap; the zero for `UNVERIFIED` does **not** mean that all integrations were exercised. See the Slice 8 checks below for current GUI evidence and [the Slice 7 report](TRANSFORM-REPORT.md) for the earlier build and verification scope.
+**15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** Only the 15 rows below count. A working subfeature does not make a whole platform complete. `PARTIAL` includes both tested behavior and a named gap; the zero for `UNVERIFIED` does **not** mean that all integrations were exercised. See the Slice 9 and 8 checks below for current GUI evidence and [the Slice 7 report](TRANSFORM-REPORT.md) for the earlier build and verification scope.
 
 | # | Status | Requirement and current evidence | Remaining boundary |
 |---|---|---|---|
 | 1 | WORKS | Preservation: existing SHS-Code identity, entry points, agent loop, journal and server remain in place. See `tests/test_entry_points.py`, `tests/test_v440_identity.py` and the host regression run. | Local preservation evidence, not certification of external services. |
-| 2 | PARTIAL | Agent GUI: Chromium covers explorer → editor → terminal → Git, editor selection → chat, and a role pipeline (`tests/test_gui_slice8.py`), plus skills/MCP, Plan approvals, tool blocking and cancellation (`tests/test_gui_slice5.py`). | Shell commands are independent, not a persistent PTY. Pipeline results are returned after execution, not streamed; no combined live planning, review and debugging run. |
+| 2 | PARTIAL | Agent GUI: persistent WebSocket PTY and streaming planning, review and debug view (`tests/test_gui_slice9.py`), explorer, editor, Git, agent context, skills/MCP and approvals (`tests/test_gui_slice8.py`, `tests/test_gui_slice5.py`). | Linux PTY tested, no Windows PTY or reconnect persistence. Stage results, not token deltas. Live vendor runs and interactive pipeline approvals remain unverified. |
 | 3 | PARTIAL | Provider registry, masked credentials, models, thinking and token settings, GUI edits/switches and CLI task overrides (`tests/test_provider_management.py`, `tests/test_chat_regressions.py`). | No live vendor matrix or GUI per-turn profile override; configured limits are not measured usage. |
 | 4 | PARTIAL | Project selection, journal-linked tasks, artifact previews, visual task prompts, text file creation, conflict-checked editing and project terminal launch (`tests/test_gui_slice5.py`, `tests/test_gui_slice8.py`). | A content revision detects stale edits; it is not versioned artifact storage. No multi-user sharing or verified research-product parity. |
 | 5 | PARTIAL | Browser actions and screenshot events, GUI viewport and Android event forwarding; real Chromium input and screenshot tested (`tests/test_visual_browser_activity.py`). | Snapshot events, not continuous video; no all-platform live visual run. |
@@ -21,6 +21,14 @@
 | 13 | PARTIAL | Linux PyInstaller and Android debug packaging have local build paths and verification checks. | Not a signed production release or a four-platform installer set. |
 | 14 | PARTIAL | Repository research, architecture plan and local comparison evidence are preserved below. | No new authoritative product research; inspiration is not parity. |
 | 15 | PARTIAL | Local CLI/provider, browser, server, permission, workspace and Git integration checks. Packaging and bridge evidence is from Slice 7. | No combined live-vendor, Obscura and native-device end-to-end acceptance run. |
+
+### Slice 9 — verified GUI workflows (subchecks, not additional requirements)
+
+- [x] **Terminal.** `/ws/terminal/pty` starts a POSIX shell in a validated workspace directory. Linux Chromium verified directory and environment persistence across panel switches, interrupt, exit, restart and the One command fallback (`/terminal/exec`). Socket tests cover TTY size, exit code and disconnect cleanup. Plain-text line input, not a full-screen terminal emulator or sandbox.
+- [x] **Pipeline.** `/ws/multi-agent/run` streams running, completed, error and skipped role events, then the structured final report. Stop and disconnect cancel the run. `POST /multi-agent` still returns the summary and pipeline; Team103 remains separate.
+- [x] **Combined view.** Chromium showed planning and engineering output while QA was blocked, then the QA rework verdict. Debug opens an editable Plan-mode Agent draft with the goal and stage evidence; it does not send it. Real orchestrator with fixture role outputs, not vendor calls.
+- [x] **Access.** Both new sockets reject foreign browser origins and require the configured API key. Without a key they require loopback client and host. The shell runs with the server's permissions.
+- [x] **Regression checks.** 75 passed on Linux with Chromium: GUI slices 5, 8 and 9, GUI navigation, server turns and wiring, orchestrator turns and `TestOrchestratorFixes`. No build or release performed.
 
 ### Slice 8 — verified GUI workflows (subchecks, not additional requirements)
 
