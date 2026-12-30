@@ -307,10 +307,10 @@ class SkillEngine:
         except OSError:
             return False
 
-    def list_skills(self) -> list[Skill]:
+    def list_skills(self, *, include_disabled: bool = False) -> list[Skill]:
         self._ensure_loaded()
         return [s for s in self._skills.values()
-                if s.name not in self._disabled]
+                if include_disabled or s.name not in self._disabled]
 
     def get(self, name: str) -> Optional[Skill]:
         self._ensure_loaded()

@@ -86,8 +86,8 @@ class BrowserUseTool(BaseTool):
 
         self._playwright = await async_playwright().start()
         chromium = self._playwright.chromium
-        mobile_args = ['--no-zygote', '--disable-dev-shm-usage', '--disable-gpu'] \\
-            if os.getenv('SHSCODE_MOBILE_PROVIDER') else []
+        mobile_args = (['--no-zygote', '--disable-dev-shm-usage', '--disable-gpu']
+                       if os.getenv('SHSCODE_MOBILE_PROVIDER') else [])
 
         async def launch(provider: str) -> Any:
             if provider == "obscura":

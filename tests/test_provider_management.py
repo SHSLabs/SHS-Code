@@ -9,6 +9,7 @@ def provider_api(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_ENV", "dev")
     monkeypatch.setenv("SHSCODE_HOME", str(tmp_path / "home"))
     from app.config import Config
+    monkeypatch.setattr('app.config._HOME', tmp_path / 'home')
     from app.providers import ProviderRegistry
     from app.server import main as server
 

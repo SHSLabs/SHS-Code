@@ -121,6 +121,12 @@ CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
         VALUES(\'delete\', old.id, COALESCE(old.content, \'\'));
 END;
 
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF content ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, content)
+        VALUES('delete', old.id, COALESCE(old.content, ''));
+    INSERT INTO messages_fts(rowid, content) VALUES (new.id, COALESCE(new.content, ''));
+END;
+
 CREATE TRIGGER IF NOT EXISTS tool_calls_ai AFTER INSERT ON tool_calls BEGIN
     INSERT INTO tool_calls_fts(rowid, output) VALUES (new.id, COALESCE(new.output, \'\'));
 END;
@@ -192,6 +198,9 @@ class SessionDB:
                 # returns everything with kind visible.
                 try:
                     mcols = [r[1] for r in self._conn.execute("PRAGMA table_info(messages)")]
+                    if 'liked' not in mcols:
+                        self._conn.execute('ALTER TABLE messages ADD COLUMN liked INTEGER NOT NULL DEFAULT 0')
+                        self._conn.commit()
                     if "kind" not in mcols:
                         self._conn.execute(
                             "ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'final'")
@@ -678,15 +687,35 @@ class SessionDB:
 
         return await _with_retry(_get)
 
+    async def change_message(self, session_id: str, message_id: int, *, content: str | None = None,
+                             liked: bool | None = None, delete: bool = False) -> bool:
+        where = " WHERE session_id=? AND id=? AND kind='final' AND role IN ('user','assistant')"
+        params = (session_id, message_id)
+        if delete:
+            sql = 'DELETE FROM messages' + where
+        elif content is not None:
+            sql = 'UPDATE messages SET content=?' + where + " AND role='user'"
+            params = (content, *params)
+        elif liked is not None:
+            sql = 'UPDATE messages SET liked=?' + where
+            params = (liked, *params)
+        else:
+            raise ValueError('No message change specified')
+
+        def write(conn):
+            with conn:
+                return conn.execute(sql, params).rowcount == 1
+        return await _with_retry(lambda: self._execute_query(write))
+
     async def get_session_messages(self, session_id: str) -> list[dict[str, Any]]:
         def _get():
             def _do_query(conn):
                 rows = conn.execute(
-                    "SELECT role, content, ts, kind FROM messages WHERE session_id=? ORDER BY id",
+                    "SELECT role, content, ts, kind, id, liked FROM messages WHERE session_id=? ORDER BY id",
                     (session_id,),
                 ).fetchall()
                 return [{"role": r[0], "content": r[1], "ts": r[2],
-                         "kind": r[3] or "final"} for r in rows]
+                         "kind": r[3] or "final", "id": r[4], "liked": bool(r[5])} for r in rows]
             return self._execute_query(_do_query)
 
         return await _with_retry(_get)

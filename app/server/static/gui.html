@@ -319,6 +319,27 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
 .g-step .n { flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%;
   background: var(--accent2); color: #fff; display: flex; align-items: center;
   justify-content: center; font-weight: 700; font-size: 13px; }
+.resource-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr)); gap:12px; align-content:start; }
+.resource-grid .card { display:flex; flex-direction:column; align-items:start; gap:9px; overflow-wrap:anywhere; }
+.resource-grid button { max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }
+#ws-project { max-width:210px; }
+#panel-capabilities .kv { align-items:center; gap:10px; }
+#panel-capabilities button { flex-shrink:0; }
+#cap-tools [aria-pressed=true] { color:var(--red); }
+#approvals { max-height:48%; overflow:auto; }
+#approvals pre { overflow-wrap:anywhere; max-height:24vh; }
+.msg-actions { margin-top:8px; gap:5px; }
+.msg-actions [aria-pressed=true] { color:var(--green); border-color:currentColor; }
+#chat-input { min-width:0; font:inherit; }
+@media (max-width:820px) {
+  #ws-layout, #ws-diff-layout, #agent-layout { flex-direction:column; }
+  #file-tree, #diff-file-list { width:100%; min-width:0; max-height:40%; }
+  #agent-layout { height:auto; }
+  #chat-col { flex:none; height:68vh; }
+  #activity-col { min-width:0; }
+  #activity-feed { max-height:240px; }
+  #ws-diff-modes { flex-wrap:wrap; }
+}
 </style>
 </head>
 <body>
@@ -331,6 +352,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
     <div class="nav-item" data-panel="tasks"><span class="ic">⬢</span>Tasks</div>
     <div class="nav-item" data-panel="team103"><span class="ic">⧉</span>Team103</div>
     <div class="nav-item" data-panel="workspace"><span class="ic">▤</span>Workspace</div>
+    <div class="nav-item" data-panel="capabilities"><span class="ic">+</span>Skills &amp; MCP</div>
     <div class="nav-item" data-panel="terminal"><span class="ic">▸_</span>Terminal</div>
     <div class="nav-item" data-panel="git"><span class="ic">⑂</span>Git</div>
     <div class="nav-item" data-panel="github"><span class="ic">◉</span>GitHub</div>
@@ -407,7 +429,11 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
       <span class="muted">Session:</span>
       <input id="agent-session" style="width:280px" readonly title="Choose a conversation in Sessions" placeholder="(new session)">
       <button class="sm" onclick="agentNewSession()">New</button>
-      <button class="sm" onclick="agentCancel()" id="agent-cancel-btn" disabled>■ Cancel run</button>
+      <button class="sm" onclick="agentCancel()" id="agent-cancel-btn" disabled>Stop</button>
+      <select id="agent-mode" aria-label="Tool permissions">
+        <option value="build">Build · auto-approve</option>
+        <option value="plan">Plan · ask before tools</option>
+      </select>
       <span class="muted" style="margin-left:12px" title="Maximum agent steps for the next run. Leave empty to use the configured default (Settings panel shows it).">Steps:</span>
       <input id="agent-max-steps" type="number" min="1" step="1" style="width:88px" placeholder="auto"
              title="Maximum agent steps for the next run. Leave empty to use the configured default (Settings panel shows it).">
@@ -420,9 +446,10 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
     <div id="agent-layout">
       <div id="chat-col">
         <div id="chat-msgs"></div>
+        <div id="approvals" aria-live="polite"></div>
         <div id="chat-input-bar">
-          <input id="chat-input" placeholder="Describe a coding task… (Enter to send)"
-                 onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){agentSend();event.preventDefault();}">
+          <textarea id="chat-input" rows="2" placeholder="Describe a coding task… (Enter to send)"
+                 onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){agentSend();event.preventDefault();}"></textarea>
           <button class="primary" onclick="agentSend()" id="agent-send-btn">Send</button>
         </div>
       </div>
@@ -507,8 +534,11 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
   <!-- ══════════ WORKSPACE ══════════ -->
   <div class="panel" id="panel-workspace">
     <div id="ws-toolbar">
+      <label>Project <select id="ws-project" onchange="wsSelectProject()"><option value=".">All files</option></select></label>
       <button class="ws-tab active" id="ws-tab-files" onclick="wsShowTab('files')">Files</button>
-      <button class="ws-tab" id="ws-tab-changes" onclick="wsShowTab('changes')">
+      <button class="ws-tab" id="ws-tab-artifacts" onclick="wsShowTab('artifacts')">Artifacts</button>
+      <button class="ws-tab" id="ws-tab-tasks" onclick="wsShowTab('tasks')">Visual tasks</button>
+      <button class="ws-tab" id="ws-tab-changes" title="Repository-wide changes" onclick="wsShowTab('changes')">
         Changes <span id="ws-changes-badge" style="display:none" title="changed files"></span>
       </button>
       <div id="ws-diff-modes" style="display:none">
@@ -518,6 +548,11 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         <button class="ws-mode" onclick="wsLoadDiff()">⟳ Refresh</button>
       </div>
     </div>
+    <div id="ws-new-task" class="row section" style="display:none">
+      <button class="primary" onclick="wsDraftTask()">New visual task</button>
+      <span class="muted">Review the project and browser instructions in Agent before sending.</span>
+    </div>
+    <div id="ws-resources" class="resource-grid" style="display:none" aria-live="polite"></div>
     <div id="ws-layout">
       <div id="file-tree"></div>
       <div id="file-view">
@@ -534,6 +569,24 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         </div>
         <div id="diff-content" class="empty">No changes.</div>
       </div>
+    </div>
+  </div>
+
+  <div class="panel" id="panel-capabilities">
+    <div class="card section">
+      <h3>Tool permissions</h3>
+      <p class="tag-note">Choose Plan in Agent to review requests before execution. Build auto-approves requests. Hard blocks apply in both modes. Block individual tools below for subsequent Agent turns in this tab until reload.</p>
+      <details class="g"><summary>Built-in tools · Plan policy</summary><div id="cap-tools"></div></details>
+    </div>
+    <div class="card section">
+      <h3>MCP servers</h3>
+      <p class="muted">Configured servers only. Changes apply to new agent runs on this server until restart, not detached runs or CLI. Enabled does not mean connected.</p>
+      <div id="cap-servers"></div>
+    </div>
+    <div class="card section">
+      <h3>Skills</h3>
+      <p class="muted">Enable or disable automatic use across runs. Saved in the skills profile.</p>
+      <div id="cap-skills"></div>
     </div>
   </div>
 
@@ -962,7 +1015,7 @@ function statusBadge(st) {
 
 /* ── Navigation ── */
 const PANELS = {dashboard:'Dashboard', agent:'Agent', tasks:'Tasks', team103:'Team103',
-  workspace:'Workspace', terminal:'Terminal', git:'Git', github:'GitHub', qa:'QA',
+  workspace:'Workspace', capabilities:'Skills, MCP & Tool Permissions', terminal:'Terminal', git:'Git', github:'GitHub', qa:'QA',
   sessions:'Sessions', logs:'Logs', memory:'Memory', providers:'Providers & Models', settings:'Settings', help:'Help / Guide'};
 
 /* ── Navigation slide/hide (user-requested) ──
@@ -1055,7 +1108,7 @@ LOADERS.dashboard = async () => {
 
 /* ═════════════════════════ AGENT (chat + events) ═════════════════════════ */
 let ws = null, wsSession = null, streamingMsg = null, runActive = false;
-let reconnectTimer, pendingText = '', sessionHistory = [];
+let reconnectTimer, pendingText = '', sessionHistory = [], currentTurn = null;
 let toolCallCount = 0, currentStep = 0;
 const CHARACTER_STATES = {
   idle: ['Idle', 'Ready for a task'],
@@ -1142,20 +1195,68 @@ function setRunState(s) {
   $('run-status').textContent = s;
   $('agent-cancel-btn').disabled = !runActive || s !== 'running';
   $('agent-send-btn').disabled = runActive;
+  $('agent-mode').disabled = $('agent-detach').disabled = runActive;
+  document.querySelectorAll('.msg-actions button:not(.copy)').forEach(b => b.disabled = runActive);
+  if (!runActive) $('approvals').replaceChildren();
   $('chat-input').readOnly = !!pendingText;
 }
 function endRun(s) {
+  if (currentTurn && s !== 'connecting') syncTurn(currentTurn, streamingMsg);
+  currentTurn = null;
   pendingText = ''; streamingMsg = null; runActive = false;
   setRunState(s);
 }
 function acceptDraft() {
   if (!pendingText) return;
-  addMsg('user', pendingText);
+  const message = addMsg('user', pendingText);
   $('chat-input').value = '';
   pendingText = '';
+  return message;
+}
+async function syncTurn(turn, response) {
+  const data = await api(`/sessions/${encodeURIComponent(wsSession)}/messages`).catch(() => ({}));
+  if (!turn.prompt.isConnected || !data.messages) return;
+  const rows = data.messages.filter(m => m.ts >= turn.started && m.kind === 'final');
+  const prompt = rows.find(m => m.role === 'user');
+  if (prompt && prompt.content === turn.prompt.querySelector('.body').textContent) savedActions(turn.prompt, prompt);
+  const reply = rows.find(m => m.role === 'assistant');
+  if (reply && response && reply.content === response.querySelector('.body').textContent) savedActions(response, reply);
+}
+function actionButton(parent, label, action) {
+  const button = document.createElement('button');
+  button.className = 'sm';
+  button.textContent = label;
+  button.onclick = action;
+  parent.append(button);
+  return button;
+}
+function requestPermission(f) {
+  const box = document.createElement('div');
+  const question = f.kind === 'question';
+  box.className = 'card';
+  box.id = 'prompt-' + f.id;
+  box.innerHTML = `<h3>${question ? 'Agent question' : 'Review tool request'}</h3><pre class="code"></pre><div class="row"></div>`;
+  box.querySelector('pre').textContent = f.text;
+  const row = box.querySelector('.row');
+  const input = document.createElement('input');
+  if (question) { input.placeholder = 'Your answer'; row.append(input); }
+  function answer(value) {
+    ws.send(JSON.stringify({type:'permission_response', id:f.id, answer:value}));
+    row.querySelectorAll('button').forEach(b => b.disabled = true);
+  }
+  actionButton(row, question ? 'Cancel' : 'Deny', () => answer(question ? null : 'deny'));
+  actionButton(row, question ? 'Reply' : 'Allow once', () => answer(question ? input.value : 'allow'));
+  $('approvals').append(box);
+  setCharacterState('waiting-for-permission', question ? 'Answer the agent question' : 'Review tool arguments');
 }
 function handleEvent(f) {
   const ev = f.event || f.type;
+  if (ev === 'permission_request') return requestPermission(f);
+  if (ev === 'permission_closed') {
+    $('prompt-' + f.id)?.remove();
+    if (!$('approvals').childElementCount && runActive) setCharacterState('thinking');
+    return;
+  }
   if (ev === 'llm_delta') {
     if (!runActive) return;
     setCharacterState('streaming');
@@ -1167,7 +1268,8 @@ function handleEvent(f) {
     return;
   }
   if (ev === 'agent_start') {
-    acceptDraft();
+    const prompt = acceptDraft();
+    if (prompt) currentTurn = {prompt, started:f.ts};
     runActive = true; toolCallCount = 0; currentStep = 0;
     setRunState('running'); setCharacterState('thinking');
     $('run-reason').textContent = '—'; $('run-tools').textContent = '0';
@@ -1182,10 +1284,10 @@ function handleEvent(f) {
   if (ev === 'tool_start') {
     toolCallCount++; $('run-tools').textContent = toolCallCount;
     setCharacterState('tool-running', f.tool || 'Using a tool');
-    actLine(`⚒ ${f.tool} — ${esc((f.args_preview||'').slice(0,60))}`, 'tool');
+    actLine(`⚒ ${esc(f.tool)} — ${esc((f.args_preview||'').slice(0,60))}`, 'tool');
   }
   if (ev === 'tool_end') {
-    actLine(`${f.success ? '✓' : '✗'} ${f.tool} ${esc((f.preview||'').slice(0,50))}`,
+    actLine(`${f.success ? '✓' : '✗'} ${esc(f.tool)} ${esc((f.preview||'').slice(0,50))}`,
             f.success ? 'ok' : 'err');
   }
   if (ev === 'browser_provider') {
@@ -1228,7 +1330,10 @@ function handleEvent(f) {
   if (ev === 'task_complete') actLine('✓ task completed', 'ok');
   if (ev === 'agent_done') {
     $('run-reason').textContent = f.finish_reason || '—';
-    if (f.output) (streamingMsg || addMsg('assistant', '')).querySelector('.body').textContent = f.output;
+    if (f.output) {
+      streamingMsg ||= addMsg('assistant', '');
+      streamingMsg.querySelector('.body').textContent = f.output;
+    }
     setCharacterState(f.state === 'completed' || f.state === 'finished' ? 'success' : 'partial');
     endRun(f.state || 'finished');
     addMsg('system', `— ${f.state || 'finished'} · ${f.steps} steps · ${f.finish_reason || ''} —`);
@@ -1246,11 +1351,71 @@ function handleEvent(f) {
     addMsg('system', '✗ ' + (f.error || f.message || 'error'));
   }
 }
-function addMsg(role, text) {
+function savedActions(div, message) {
+  const row = div.querySelector('.msg-actions');
+  const body = div.querySelector('.body');
+  const path = `/sessions/${encodeURIComponent(wsSession)}/messages/${message.id}`;
+  async function change(payload) {
+    if (runActive) return false;
+    const result = await apiPost(path, payload).catch(e => ({error:e.message}));
+    if (!result.ok) { alert(providerError(result, 'Cannot change message')); return false; }
+    if ($('session-messages').dataset.sid === wsSession) sessionDetail(wsSession);
+    return true;
+  }
+  if (message.role === 'user') actionButton(row, 'Edit', () => {
+    if (div.querySelector('textarea')) return;
+    const editor = document.createElement('div');
+    editor.innerHTML = '<textarea rows="4" aria-label="Edit prompt" style="width:100%"></textarea>';
+    const field = editor.firstChild;
+    field.value = body.textContent;
+    actionButton(editor, 'Save', async () => {
+      const content = field.value.trim();
+      if (content && await change({content})) { body.textContent = content; editor.remove(); }
+    });
+    actionButton(editor, 'Cancel', () => editor.remove());
+    div.append(editor);
+    field.focus();
+  });
+  const like = actionButton(row, 'Like', async () => {
+    const liked = like.getAttribute('aria-pressed') !== 'true';
+    if (await change({liked})) like.setAttribute('aria-pressed', String(liked));
+  });
+  like.setAttribute('aria-pressed', String(message.liked));
+  actionButton(row, 'Delete', async () => {
+    if (confirm('Delete this message from session history?') && await change({delete:true})) div.remove();
+  });
+  row.querySelectorAll('button:not(.copy)').forEach(b => b.disabled = runActive);
+}
+function addMsg(role, text, saved) {
   const div = document.createElement('div');
   div.className = 'msg ' + role;
   div.innerHTML = `<div class="who">${role}</div><div class="body"></div>`;
-  div.querySelector('.body').textContent = text;
+  const body = div.querySelector('.body');
+  body.textContent = text;
+  if (role !== 'system') {
+    const row = document.createElement('div');
+    row.className = 'msg-actions row';
+    div.append(row);
+    const copy = actionButton(row, 'Copy', async () => {
+      try { await navigator.clipboard.writeText(body.textContent); copy.textContent = 'Copied'; }
+      catch { copy.textContent = 'Copy failed'; }
+      setTimeout(() => copy.textContent = 'Copy', 1500);
+    });
+    copy.classList.add('copy');
+    const prompt = role === 'user' ? div : currentTurn?.prompt || $('chat-msgs').lastElementChild;
+    if (prompt?.classList.contains('user')) {
+      const repeat = actionButton(row, role === 'user' ? 'Retry' : 'Regenerate', () => {
+        if (runActive || !prompt.isConnected) return;
+        const input = $('chat-input');
+        if (input.value.trim() && !confirm('Replace your draft and resend this prompt?')) return;
+        input.value = prompt.querySelector('.body').textContent;
+        agentSend();
+      });
+      repeat.disabled = runActive;
+      repeat.title = 'Resend as a new turn with the current settings';
+    }
+    if (saved) savedActions(div, saved);
+  }
   $('chat-msgs').appendChild(div);
   scrollChat();
   return div;
@@ -1284,7 +1449,12 @@ async function agentSend() {
   // v4.3.0: the user decides the step budget. A value in the Steps box is
   // sent with the prompt (highest priority); empty = use the configured
   // default (Settings panel / config file) — never a hidden hardcoded 30.
-  const payload = {type: 'prompt', prompt: text};
+  const payload = {type: 'prompt', prompt: text, mode: $('agent-mode').value, interactive: true};
+  payload.blocked_tools = [...blockedTools];
+  if (detached && (payload.mode === 'plan' || blockedTools.size)) {
+    addMsg('system', 'Turn off detached mode to apply Plan approvals or blocked tools.');
+    return;
+  }
   const msEl = $('agent-max-steps');
   if (!msEl.reportValidity()) return;
   if (msEl.value) payload.max_steps = msEl.valueAsNumber;
@@ -1401,21 +1571,111 @@ async function team103Run() {
 }
 
 /* ═════════════════════════ WORKSPACE ═════════════════════════ */
+const blockedTools = new Set();
+const capabilityPaths = {tools:'/tools', servers:'/mcp/servers', skills:'/skills'};
+LOADERS.capabilities = () => Promise.all(Object.keys(capabilityPaths).map(key => loadCapabilities(key)));
+async function loadCapabilities(key, toggle) {
+  const box = $('cap-' + key);
+  const path = capabilityPaths[key];
+  box.textContent = toggle ? 'Saving…' : 'Loading…';
+  const data = await (toggle ? apiPost(path, toggle) : api(path)).catch(e => ({error:e.message}));
+  if (!data[key]) { box.textContent = providerError(data, 'Unavailable'); return; }
+  box.replaceChildren();
+  if (!data[key].length) box.textContent = `No ${key} configured.`;
+  for (const item of data[key]) {
+    const row = document.createElement('div');
+    row.className = 'kv';
+    row.innerHTML = `<div style="overflow-wrap:anywhere"><b>${esc(item.name)}</b> <span class="muted">${esc(item.level || item.transport)}</span><div class="muted">${esc(item.description)}</div></div>`;
+    if (key === 'tools') {
+      const toggle = actionButton(row, '', () => {
+        if (blockedTools.has(item.name)) blockedTools.delete(item.name);
+        else blockedTools.add(item.name);
+        render();
+      });
+      function render() {
+        const blocked = blockedTools.has(item.name);
+        toggle.textContent = blocked ? 'Blocked' : `Plan: ${item.plan} · Block`;
+        toggle.setAttribute('aria-pressed', String(blocked));
+        toggle.setAttribute('aria-label', `${blocked ? 'Unblock' : 'Block'} ${item.name}`);
+      }
+      render();
+    } else {
+      const button = actionButton(row, item.enabled ? 'Disable' : 'Enable', () => loadCapabilities(key, {name:item.name, enabled:!item.enabled}));
+      button.setAttribute('aria-label', `${button.textContent} ${item.name}`);
+    }
+    box.append(row);
+  }
+}
+
+let workspaceTab = 'files';
 LOADERS.workspace = async () => {
-  await loadDir('', $('file-tree'));
-  wsUpdateChangesBadge();   // silent count for the Changes tab badge
+  const selector = $('ws-project');
+  const data = await api('/workspace/files').catch(e => ({error:e.message}));
+  if (!data.entries) { $('file-tree').textContent = providerError(data, 'Unavailable'); return; }
+  const selected = selector.value;
+  selector.replaceChildren(new Option('All files', '.'));
+  for (const item of data.entries.filter(e => e.dir)) selector.add(new Option(item.name, item.path));
+  selector.value = selected;
+  if (!selector.value) selector.value = '.';
+  loadDir(selector.value, $('file-tree'), selector.value === '.' ? data : null);
+  wsShowTab(workspaceTab);
+  wsUpdateChangesBadge();
 };
+function wsSelectProject() {
+  $('fv-path').textContent = '(no file selected)';
+  $('fv-size').textContent = '';
+  $('file-content').textContent = 'Select a file to view it.';
+  loadDir($('ws-project').value, $('file-tree'));
+  wsShowTab(workspaceTab);
+}
+function wsDraftTask() {
+  const input = $('chat-input');
+  if (runActive) { alert('Finish the current run first.'); return; }
+  if (input.value.trim() && !confirm('Replace the current draft?')) return;
+  document.querySelector('[data-panel="agent"]').click();
+  $('agent-detach').checked = false;
+  input.value = `Project: ${$('ws-project').value}\nUse the browser and capture a screenshot to verify: `;
+  input.focus();
+}
+async function wsResources(tab) {
+  const box = $('ws-resources');
+  const project = $('ws-project').value;
+  box.textContent = 'Loading…';
+  const data = await api('/workspace/overview?project=' + encodeURIComponent(project)).catch(e => ({error:e.message}));
+  if (project !== $('ws-project').value || workspaceTab !== tab) return;
+  if (!data[tab]) { box.textContent = providerError(data, 'Unavailable'); return; }
+  box.replaceChildren();
+  if (!data[tab].length) box.textContent = `No ${tab} in this project.`;
+  for (const item of data[tab]) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    if (tab === 'artifacts') {
+      actionButton(card, item.path, () => { wsShowTab('files'); viewFile(item.path); });
+      card.insertAdjacentHTML('beforeend', `<span class="muted">${fmtSize(item.size)} · ${item.task_id ? 'Journal change' : 'Output folder'}</span>`);
+    } else {
+      card.innerHTML = `${statusBadge(item.status)}<b>${esc(item.goal)}</b><span class="muted">${item.step_count} steps</span>`;
+    }
+    if (item.task_id) actionButton(card, 'Task · ' + item.task_id, () => {
+      document.querySelector('[data-panel="tasks"]').click();
+      taskDetail(item.task_id);
+    });
+    box.append(card);
+  }
+}
 
 /* ── Workspace tabs + diff-viewer (v4.2.0) ── */
 let WS_DIFF = { mode: 'unstaged', files: [], loaded: false };
 function wsShowTab(tab) {
-  const files = tab === 'files';
-  $('ws-tab-files').classList.toggle('active', files);
-  $('ws-tab-changes').classList.toggle('active', !files);
-  $('ws-layout').style.display = files ? 'flex' : 'none';
-  $('ws-diff-layout').style.display = files ? 'none' : 'flex';
-  $('ws-diff-modes').style.display = files ? 'none' : 'flex';
-  if (!files && !WS_DIFF.loaded) wsLoadDiff();
+  workspaceTab = tab;
+  const changes = tab === 'changes', resources = tab === 'artifacts' || tab === 'tasks';
+  document.querySelectorAll('.ws-tab').forEach(b => b.classList.toggle('active', b.id === 'ws-tab-' + tab));
+  $('ws-layout').style.display = tab === 'files' ? 'flex' : 'none';
+  $('ws-diff-layout').style.display = $('ws-diff-modes').style.display = changes ? 'flex' : 'none';
+  $('ws-project').disabled = changes;
+  $('ws-resources').style.display = resources ? 'grid' : 'none';
+  $('ws-new-task').style.display = tab === 'tasks' ? 'flex' : 'none';
+  if (resources) wsResources(tab);
+  if (changes && !WS_DIFF.loaded) wsLoadDiff();
 }
 function wsDiffMode(mode) {
   WS_DIFF.mode = mode;
@@ -1529,9 +1789,11 @@ function wsShowFileDiff(f) {
     c.textContent = f.binary ? 'Binary file — no text diff.' : '(no textual changes)';
   }
 }
-async function loadDir(path, el) {
-  const d = await api(`/workspace/files?path=${encodeURIComponent(path || '.')}`);
-  if (d.error) { el.innerHTML = `<div class="empty">${esc(d.error)}</div>`; return; }
+async function loadDir(path, el, initial) {
+  el.textContent = 'Loading…';
+  const d = initial || await api(`/workspace/files?path=${encodeURIComponent(path || '.')}`).catch(e => ({error:e.message}));
+  if (el === $('file-tree') && path !== $('ws-project').value) return;
+  if (!d.entries) { el.textContent = providerError(d, 'Unavailable'); return; }
   el.innerHTML = '';
   (d.entries || []).forEach(e => {
     const item = document.createElement('div');
@@ -1558,8 +1820,12 @@ async function loadDir(path, el) {
   if (!(d.entries || []).length) el.innerHTML = '<div class="empty" style="padding:8px">(empty)</div>';
 }
 async function viewFile(path) {
-  const d = await api(`/workspace/file?path=${encodeURIComponent(path)}`);
-  if (d.error) return;
+  $('fv-path').textContent = path;
+  $('fv-size').textContent = '';
+  $('file-content').textContent = 'Loading…';
+  const d = await api(`/workspace/file?path=${encodeURIComponent(path)}`).catch(e => ({error:e.message}));
+  if ($('fv-path').textContent !== path) return;
+  if (!d.path) { $('file-content').textContent = providerError(d, 'Unavailable'); return; }
   $('fv-path').textContent = d.path;
   $('fv-size').textContent = fmtSize(d.size) + (d.truncated ? ' (truncated)' : '');
   $('file-content').classList.remove('empty');
@@ -1730,7 +1996,7 @@ function continueSession() {
   agentConnect(sid);
   $('chat-msgs').replaceChildren();
   for (const m of sessionHistory) {
-    if (m.kind !== 'interim' && ['user', 'assistant'].includes(m.role)) addMsg(m.role, m.content);
+    if (m.kind !== 'interim' && ['user', 'assistant'].includes(m.role)) addMsg(m.role, m.content, m);
   }
   addMsg('system', `— continuing session ${sid} —`);
 }

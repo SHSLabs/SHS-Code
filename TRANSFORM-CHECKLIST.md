@@ -27,6 +27,17 @@ Slice 1 baseline: repository inspection and local-document research only. No imp
 - **Leo / Leo-SHS-Lab:** no local source was found in the inspected repository. The mission explicitly says inspiration only and no copying; any future comparison must use supplied primary material and document the boundary.
 - **SHS-Code:** strongest local evidence is `docs/ARCHITECTURE.md`, `docs/FEATURES.md`, `docs/GUI_GUIDE.md`, `docs/PROVIDERS.md`, `ANDROID-MISSION-REPORT.md`, `android/ANDROID-CHECKLIST.md`, `AUDIT-CHECKLIST.md`, `MISSION-REPORT.md`, `README.md`, and the corresponding source/test trees.
 
+## Slice 5 — GUI update (2026-12-30)
+
+This section updates the Slice 1 baseline for items 2, 4, 10 and 15. It does not claim product parity.
+
+- [x] **WORKS — Workspace browsing.** Select a top-level project folder, browse files, inspect recent journal-linked changes and output files, and open task cards in the existing task detail view. Changes remains repository-wide. New visual task prepares a project-specific browser prompt for review in Agent; it does not change the process working directory. `app/server/main.py`, `app/server/static/gui.html`.
+- [x] **WORKS — Skills and MCP.** List and toggle skills, including disabled entries. Skill state persists in the active profile. Configured MCP servers can be enabled or disabled for subsequent in-process server runs until restart; no command, arguments, URL or credentials are exposed. No live remote MCP connection is implied. `app/skills/skill_engine.py`, `app/agent/shscode.py`.
+- [x] **WORKS — Tool controls.** Select Build or Plan, inspect Plan policy, block individual tools for subsequent turns in the current tab, and allow once or deny on the requesting socket. Stop cancels a pending run. Detached execution does not support these interactive controls. `app/permissions/gate.py`, `app/server/approvals.py`.
+- [x] **WORKS — Message actions.** Retry and regenerate resend the associated prompt as a new turn. Stop targets the active session; copy uses the clipboard. User edits, likes and single-message deletion update saved dialogue, not the separate task journal. `app/db/session.py`, `app/server/static/gui.html`.
+- [x] **WORKS — Focused Linux verification.** 133 tests passed across `tests/test_gui_slice5.py`, server turns/wiring, streaming, MCP turns, skills, GUI navigation, session DB, v4.2 features, visual browser activity and provider management. The new browser test uses a local Uvicorn server, Chromium, the agent loop and fixture model/tool responses. It also checks a 390 px viewport. Browser coverage skips if Playwright or Chromium is unavailable.
+- [ ] **PARTIAL — Broader integration.** Project membership uses task working directories and recorded file changes; artifact previews are current files, not versioned snapshots. Multi-user sharing, live-vendor visual execution, native clients and full cross-platform validation remain unverified here.
+
 ## Slice 1 decision
 
 Proceed to implementation planning only after preserving the current contracts and after obtaining authoritative sources for the currently unverified inspiration products. No code, build, push, release, identity replacement, or feature removal is part of this slice.

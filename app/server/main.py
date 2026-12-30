@@ -34,9 +34,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, StrictBool, StrictInt
 
 from app.db.session import SessionDB
+from app.interaction import Prompt, prompt_client
 from app.logger import logger
 from app.permissions.gate import AgentMode
 from app import env
@@ -273,6 +274,7 @@ class StreamingSHSCode:
         self.session_id = session_id
         self.mode = mode
         self.max_steps = max_steps
+        self.blocked_tools: frozenset[str] = frozenset()
         self.last_state: str = ""
         self.last_step_count: int = 0
         self.last_error: Optional[str] = None
@@ -304,6 +306,8 @@ class StreamingSHSCode:
 
         if agent is None:
             agent = SHSCode(mode=self.mode, session_id=self.session_id)
+            agent.disabled_mcp_servers = frozenset(disabled_mcp_servers)
+            agent.gate.blocked_tools = self.blocked_tools
         if self.max_steps is not None:
             agent._max_steps = self.max_steps
             agent._max_steps_explicit = True
@@ -472,10 +476,14 @@ async def run_agent(req: RunRequest):
     return RunResponse(session_id=session_id, status='running')
 
 
-def _start_turn(req: RunRequest, session_id: str, mode: AgentMode, *, agent=None) -> asyncio.Task:
+def _start_turn(req: RunRequest, session_id: str, mode: AgentMode, *, agent=None,
+                interactive: Prompt | None = None, blocked_tools: frozenset[str] = frozenset()) -> asyncio.Task:
     """Use one cancellable child per session for HTTP and both sockets."""
     async def _run():
+        if interactive is not None:
+            prompt_client.set(interactive)
         streamer = StreamingSHSCode(session_id=session_id, mode=mode, max_steps=req.max_steps)
+        streamer.blocked_tools = blocked_tools
         try:
             # An embedded REPL can retain the same live agent for slash
             # commands and streaming turns. HTTP clients stay request-scoped.
@@ -627,17 +635,69 @@ async def get_journal_task(task_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _workspace_path(path: str) -> Path:
+    root = Path.cwd().resolve()
+    try:
+        target = (root / path).resolve()
+        parts = target.relative_to(root).parts
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(400, 'path escapes workspace')
+    if any(p.startswith('.') and p != '.env.example' for p in parts):
+        raise HTTPException(400, 'hidden workspace path')
+    return target
+
+
+@app.get('/workspace/overview', dependencies=[Depends(require_api_key)])
+async def workspace_overview(project: str = '.'):
+    from app.state import Journal
+    root = Path.cwd().resolve()
+    folder = _workspace_path(project)
+    if not folder.is_dir():
+        raise HTTPException(404, 'Project not found')
+    rows = await Journal.get()._aquery(
+        'SELECT task_id, goal, status, cwd, step_count, files_changed FROM tasks '
+        'ORDER BY updated_at DESC LIMIT 100', ())
+    tasks, artifacts = [], {}
+
+    def record(path, task_id=None):
+        try:
+            file = _workspace_path(path)
+            if not file.is_relative_to(folder) or not file.is_file():
+                return False
+            key = file.relative_to(root).as_posix()
+            if key not in artifacts and len(artifacts) < 250:
+                artifacts[key] = dict(path=key, size=file.stat().st_size, task_id=task_id)
+            return True
+        except (HTTPException, OSError):
+            return False
+
+    for row in rows:
+        cwd = Path(row.pop('cwd') or root).resolve()
+        if not cwd.is_relative_to(root):
+            continue
+        linked = False
+        for change in json.loads(row.pop('files_changed') or '[]'):
+            if change.get('op') != 'read' and record(cwd / change['path'], row['task_id']):
+                linked = True
+        if linked or cwd.is_relative_to(folder):
+            tasks.append(row)
+    for name in ('artifacts', 'reports', 'outputs', 'workspace'):
+        output = folder / name
+        if output.is_dir() and not output.is_symlink():
+            for item in sorted(output.iterdir())[:250]:
+                record(item)
+    return {'tasks': tasks, 'artifacts': list(artifacts.values())}
+
+
 @app.get("/workspace/files", dependencies=[Depends(require_api_key)])
 async def workspace_files(path: str = "."):
     """v4.0.1 (mission §14 — GUI Workspace panel): safe file tree listing.
     Paths are confined to the server's working directory; hidden dirs,
     __pycache__, node_modules and .git are skipped."""
     import os as _os
-    root = _os.path.abspath(_os.getcwd())
-    target = _os.path.abspath(_os.path.join(root, path))
-    if not target.startswith(root):
-        raise HTTPException(status_code=400, detail="path escapes workspace")
-    if not _os.path.isdir(target):
+    root = Path.cwd().resolve()
+    target = _workspace_path(path)
+    if not target.is_dir():
         raise HTTPException(status_code=404, detail="not a directory")
     _SKIP = {"__pycache__", "node_modules", ".git", ".venv", "venv",
              ".mypy_cache", ".pytest_cache", ".shscode"}
@@ -646,8 +706,10 @@ async def workspace_files(path: str = "."):
         for name in sorted(_os.listdir(target))[:500]:
             if name.startswith(".") and name not in (".env.example",):
                 continue
-            full = _os.path.join(target, name)
-            rel = _os.path.relpath(full, root)
+            full = target / name
+            if full.is_symlink():
+                continue
+            rel = full.relative_to(root).as_posix()
             try:
                 is_dir = _os.path.isdir(full)
                 size = 0 if is_dir else _os.path.getsize(full)
@@ -665,17 +727,14 @@ async def workspace_files(path: str = "."):
 @app.get("/workspace/file", dependencies=[Depends(require_api_key)])
 async def workspace_file(path: str, max_bytes: int = 200000):
     """v4.0.1: read a workspace file (confined to cwd, size-capped)."""
-    import os as _os
-    root = _os.path.abspath(_os.getcwd())
-    target = _os.path.abspath(_os.path.join(root, path))
-    if not target.startswith(root):
-        raise HTTPException(status_code=400, detail="path escapes workspace")
-    if not _os.path.isfile(target):
+    target = _workspace_path(path)
+    max_bytes = max(1, min(max_bytes, 200000))
+    if not target.is_file():
         raise HTTPException(status_code=404, detail="not a file")
     try:
-        size = _os.path.getsize(target)
-        with open(target, "r", errors="replace") as f:
-            content = f.read(max_bytes)
+        size = target.stat().st_size
+        with target.open('rb') as f:
+            content = f.read(max_bytes).decode('utf-8', errors='replace')
         return {"path": path, "size": size, "truncated": size > max_bytes,
                 "content": content}
     except OSError as e:
@@ -1302,10 +1361,80 @@ async def get_messages(session_id: str):
     return {"session_id": session_id, "messages": msgs}
 
 
+class MessageChange(BaseModel):
+    content: str | None = None
+    liked: StrictBool | None = None
+    delete: StrictBool = False
+
+
+@app.post('/sessions/{session_id}/messages/{message_id}', dependencies=[Depends(require_api_key)])
+async def change_message(session_id: str, message_id: int, req: MessageChange):
+    if sum((req.content is not None, req.liked is not None, req.delete)) != 1:
+        raise HTTPException(400, 'Choose one action')
+    if req.content is not None:
+        from app.agent.identity_guard import sanitize_user_message
+        if not req.content.strip() or sanitize_user_message(req.content) != req.content:
+            raise HTTPException(400, 'Enter nonempty text without role markers')
+    task = getattr(app.state, 'session_tasks', {}).get(session_id)
+    if task and not task.done():
+        raise HTTPException(409, 'Wait for the current run to finish')
+    if not await db.change_message(session_id, message_id, content=req.content, liked=req.liked, delete=req.delete):
+        raise HTTPException(404, 'No matching editable message')
+    return {'ok': True}
+
+
 @app.get("/sessions/{session_id}/tool_calls", dependencies=[Depends(require_api_key)])
 async def get_tool_calls(session_id: str):
     calls = await db.get_session_tool_calls(session_id)
     return {"session_id": session_id, "tool_calls": calls}
+
+
+disabled_mcp_servers: set[str] = set()
+
+
+class CapabilityToggle(BaseModel):
+    name: str
+    enabled: StrictBool
+
+
+@app.get('/skills', dependencies=[Depends(require_api_key)])
+async def skills():
+    from app.skills.skill_engine import get_skill_engine
+    engine = get_skill_engine()
+    return {'skills': [dict(name=s.name, description=s.description, level=s.level,
+                            enabled=not engine.is_disabled(s.name))
+                       for s in engine.list_skills(include_disabled=True)]}
+
+
+@app.post('/skills', dependencies=[Depends(require_api_key)])
+async def toggle_skill(req: CapabilityToggle):
+    from app.skills.skill_engine import get_skill_engine
+    engine = get_skill_engine()
+    if not engine.set_disabled(req.name, not req.enabled):
+        raise HTTPException(404, 'Unknown skill')
+    engine.reload()
+    if engine.is_disabled(req.name) == req.enabled:
+        raise HTTPException(500, 'Could not save skill settings')
+    return await skills()
+
+
+@app.get('/mcp/servers', dependencies=[Depends(require_api_key)])
+async def mcp_servers():
+    from app.config import Config
+    return {'servers': [dict(name=s.name, transport=s.transport, enabled=s.name not in disabled_mcp_servers)
+                        for s in Config.get().mcp_servers]}
+
+
+@app.post('/mcp/servers', dependencies=[Depends(require_api_key)])
+async def toggle_mcp(req: CapabilityToggle):
+    from app.config import Config
+    if not any(s.name == req.name for s in Config.get().mcp_servers):
+        raise HTTPException(404, 'Unknown MCP server')
+    if req.enabled:
+        disabled_mcp_servers.discard(req.name)
+    else:
+        disabled_mcp_servers.add(req.name)
+    return await mcp_servers()
 
 
 @app.get("/tools")
@@ -1314,7 +1443,11 @@ async def list_tools():
     tools = SHSCode.builtin_tools()
     try:
         schemas = tools.to_openai_schemas()
-        return {"tools": [{"name": s["function"]["name"], "description": s["function"]["description"]} for s in schemas]}
+        from app.permissions.gate import PermissionGate
+        gate = PermissionGate(AgentMode.PLAN)
+        return {'tools': [dict(name=f['name'], description=f['description'],
+                               plan=gate.check_tool(f['name'], {}).value)
+                          for f in (s['function'] for s in schemas)]}
     finally:
         await tools.cleanup_all()
 
@@ -1347,6 +1480,15 @@ def _socket_prompt(msg: dict) -> str:
 
 
 async def _socket_turns(websocket: WebSocket, session_id: str):
+    from app.server.approvals import SocketPrompts
+    prompts = SocketPrompts(websocket)
+    try:
+        await _read_turns(websocket, session_id, prompts)
+    finally:
+        prompts.close()
+
+
+async def _read_turns(websocket: WebSocket, session_id: str, prompts):
     await websocket.send_json({'type': 'connected', 'session_id': session_id,
                                'message': 'SHS Code ready. Send a prompt to start.'})
     while True:
@@ -1357,9 +1499,15 @@ async def _socket_turns(websocket: WebSocket, session_id: str):
             msg = json.loads(frame.get('text') or '')
             if not isinstance(msg, dict):
                 raise ValueError('Expected a JSON object.')
+            if msg.get('type') == 'permission_response':
+                prompts.resolve(msg)
+                continue
             if msg.get('type') == 'ping':
                 await websocket.send_json({'type': 'pong'})
                 continue
+            blocked = msg.get('blocked_tools', [])
+            if not isinstance(blocked, list) or not all(isinstance(name, str) for name in blocked):
+                raise ValueError('Expected a list of blocked tool names')
             limit = msg.get('max_steps')
             if isinstance(limit, str) and limit.isdecimal():
                 limit = int(limit)
@@ -1372,7 +1520,10 @@ async def _socket_turns(websocket: WebSocket, session_id: str):
             detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
             await websocket.send_json({'type': 'error', 'message': detail[:300]})
             continue
-        await _start_turn(req, sid, mode)
+        if msg.get('interactive') is True:
+            _start_turn(req, sid, mode, interactive=prompts.ask, blocked_tools=frozenset(blocked))
+        else:
+            await _start_turn(req, sid, mode, blocked_tools=frozenset(blocked))
 
 
 @app.websocket("/ws/{session_id}")

@@ -201,6 +201,7 @@ class SHSCode(ToolCallAgent):
         self._file_edit_count = 0
         self._last_review_at = 0
         self._mcp_proxies = []
+        self.disabled_mcp_servers: frozenset[str] = frozenset()
         self._allowed_tools: frozenset[str] | None = None
 
     @staticmethod
@@ -255,7 +256,7 @@ class SHSCode(ToolCallAgent):
             # de-dup: already-connected this agent lifetime
             connected = {c.name for c in self._mcp_clients}
             for srv in servers:
-                if srv.name in connected:
+                if srv.name in connected or srv.name in self.disabled_mcp_servers:
                     continue
                 client = MCPClient(
                     name=srv.name,

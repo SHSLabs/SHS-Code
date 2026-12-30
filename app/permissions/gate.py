@@ -107,6 +107,7 @@ class PermissionGate:
 
     def __init__(self, mode: AgentMode = AgentMode.BUILD) -> None:
         self.mode = mode
+        self.blocked_tools: frozenset[str] = frozenset()
         self._approved_this_session: set[str] = set()
 
     # ------------------------------------------------------------------
@@ -118,7 +119,8 @@ class PermissionGate:
         Returns the effective permission tier for a tool call.
         Raises PermissionDenied if the call must be blocked.
         """
-        # Hard deny — tool name
+        if tool_name in self.blocked_tools:
+            raise PermissionDenied(f"Tool '{tool_name}' is disabled for this run.")
         if tool_name in _DENY_TOOLS:
             raise PermissionDenied(f"Tool '{tool_name}' is permanently blocked.")
 
