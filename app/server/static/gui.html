@@ -333,6 +333,26 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
 .msg-actions { margin-top:8px; gap:5px; }
 .msg-actions [aria-pressed=true] { color:var(--green); border-color:currentColor; }
 #chat-input { min-width:0; font:inherit; }
+#context-bar { padding:8px 12px; border-top:1px dashed var(--border); max-height:30%; overflow:auto; }
+#chat-col.dragging { outline:2px solid var(--accent); }
+#context-files summary, #context-status, #fv-path, #edit-status, #git-status, #pipeline-result { overflow-wrap:anywhere; }
+#context-files details { flex:1 1 160px; min-width:0; }
+#context-files pre, #pipeline-result pre { white-space:pre-wrap; max-height:30vh; overflow:auto; }
+#file-view-head { flex-wrap:wrap; align-items:center; gap:8px; }
+#file-editor { flex:1; min-height:0; width:100%; resize:none; line-height:1.55; tab-size:4; }
+#file-filter { max-width:170px; }
+#file-actions { margin:auto; padding:14px; max-width:min(360px,90vw); color:var(--fg); background:var(--bg2); border:1px solid var(--border); border-radius:8px; overflow-wrap:anywhere; }
+#file-actions::backdrop { background:rgba(0,0,0,.45); }
+#file-actions button { display:block; width:100%; margin-top:8px; }
+.ft-item { width:100%; background:none; border:0; text-align:left; overflow-wrap:anywhere; }
+.ft-item[aria-current=true] { background:var(--bg3); color:var(--accent); }
+#term-in input, #term-cwd, #panel-git input, #panel-git .card, #panel-team103 input { min-width:0; max-width:100%; }
+#term-tools { padding:10px; }
+#term-cwd { flex:1; }
+#term-out { overflow-wrap:anywhere; }
+#git-status code { flex:1; min-width:0; white-space:pre-wrap; }
+#git-status .row { padding:5px 0; border-bottom:1px solid var(--border); }
+#pipeline-goal { width:100%; margin:10px 0; }
 @media (max-width:820px) {
   #ws-layout, #ws-diff-layout, #agent-layout { flex-direction:column; }
   #file-tree, #diff-file-list { width:100%; min-width:0; max-height:40%; }
@@ -352,7 +372,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
     <div class="nav-item active" data-panel="dashboard"><span class="ic">◧</span>Dashboard</div>
     <div class="nav-item" data-panel="agent"><span class="ic">✦</span>Agent</div>
     <div class="nav-item" data-panel="tasks"><span class="ic">⬢</span>Tasks</div>
-    <div class="nav-item" data-panel="team103"><span class="ic">⧉</span>Team103</div>
+    <div class="nav-item" data-panel="team103"><span class="ic">⧉</span>Multi-agent · Team103</div>
     <div class="nav-item" data-panel="workspace"><span class="ic">▤</span>Workspace</div>
     <div class="nav-item" data-panel="capabilities"><span class="ic">+</span>Skills &amp; MCP</div>
     <div class="nav-item" data-panel="terminal"><span class="ic">▸_</span>Terminal</div>
@@ -449,6 +469,16 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
       <div id="chat-col">
         <div id="chat-msgs"></div>
         <div id="approvals" aria-live="polite"></div>
+        <div id="context-bar">
+          <div class="row">
+            <input type="file" multiple hidden id="context-picker">
+            <button class="sm" id="context-add" onclick="$('context-picker').click()">Attach text</button>
+            <span class="muted" id="context-total">Drop text files here · 0 / 64 KiB</span>
+            <button class="sm" hidden id="context-clear" onclick="clearContext()">Clear context</button>
+          </div>
+          <div id="context-files"></div>
+          <div class="muted" id="context-status" role="status"></div>
+        </div>
         <div id="chat-input-bar">
           <textarea id="chat-input" rows="2" placeholder="Describe a coding task… (Enter to send)"
                  onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){agentSend();event.preventDefault();}"></textarea>
@@ -508,6 +538,22 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
 
   <!-- ══════════ TEAM103 ══════════ -->
   <div class="panel" id="panel-team103">
+    <div class="card section">
+      <h3>Multi-agent pipeline</h3>
+      <div class="row" id="pipeline-roles">
+        <label><input type="checkbox" value="product_manager" checked> Product manager</label>
+        <label><input type="checkbox" value="architect" checked> Architect</label>
+        <label><input type="checkbox" value="engineer" checked> Engineer</label>
+        <label><input type="checkbox" value="qa" checked> QA</label>
+      </div>
+      <textarea id="pipeline-goal" aria-label="Pipeline goal" rows="2" placeholder="Describe the goal for the selected roles"></textarea>
+      <div class="row">
+        <select id="pipeline-mode" aria-label="Pipeline mode"><option value="plan">Plan</option><option value="build">Build · auto-approve</option></select>
+        <button class="primary" id="pipeline-run" onclick="runPipeline()">Run pipeline</button>
+        <span class="muted">Separate run without Agent chat context, tool blocks or interactive approvals.</span>
+      </div>
+      <div id="pipeline-result" role="status"></div>
+    </div>
     <div class="tag-note">
       <b>Team103 architecture (honest):</b> 1 PM + 1 Architect + up to 100 <b>lightweight
       coroutine engineer workers</b> sharing one LLM engine + 1 QA gate — NOT 103 independent
@@ -555,11 +601,25 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
       <span class="muted">Review the project and browser instructions in Agent before sending.</span>
     </div>
     <div id="ws-resources" class="resource-grid" style="display:none" aria-live="polite"></div>
+    <div id="file-tools" class="row" style="margin-bottom:10px">
+      <input id="file-filter" type="search" aria-label="Filter loaded files" placeholder="Filter loaded files" oninput="filterFiles()">
+      <button class="sm" onclick="newFile()">New file</button>
+      <button class="sm" onclick="openTerminal()">Project terminal</button>
+    </div>
     <div id="ws-layout">
-      <div id="file-tree"></div>
+      <div id="file-tree" title="Right-click or press Shift+F10 for file actions"></div>
+      <dialog id="file-actions" aria-label="Workspace actions"></dialog>
       <div id="file-view">
-        <div id="file-view-head"><span id="fv-path">(no file selected)</span><span id="fv-size"></span></div>
+        <div id="file-view-head">
+          <span id="fv-path">(no file selected)</span><span id="fv-size"></span>
+          <button class="sm" id="file-edit" disabled onclick="editFile()">Edit file</button>
+          <button class="sm primary" id="file-save" hidden onclick="saveFile()">Save file</button>
+          <button class="sm" id="file-reload" disabled onclick="viewFile(openFile.path)">Reload</button>
+          <button class="sm" id="file-attach" disabled onclick="attachWorkspace()" title="Attach selected editor text or the entire file">Add to context</button>
+          <span id="edit-status" role="status"></span>
+        </div>
         <div id="file-content" class="empty">Select a file to view it.</div>
+        <textarea id="file-editor" aria-label="File editor" hidden spellcheck="false" wrap="off" oninput="markDirty()"></textarea>
       </div>
     </div>
     <div id="ws-diff-layout" style="display:none">
@@ -595,11 +655,17 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
   <!-- ══════════ TERMINAL ══════════ -->
   <div class="panel" id="panel-terminal">
     <div id="term-box">
-      <div id="term-out"><span class="muted">SHS Code GUI terminal — commands run in the server's working directory.</span></div>
+      <div id="term-tools" class="row">
+        <label for="term-cwd">Directory</label><input id="term-cwd" value="." spellcheck="false">
+        <button class="sm" onclick="$('term-out').replaceChildren()">Clear output</button>
+        <span id="term-state" role="status"></span>
+        <span class="muted">Server shell · fresh process per command · 60s limit · ↑/↓ history</span>
+      </div>
+      <div id="term-out" role="log"></div>
       <div id="term-in">
         <span class="prompt-sym">$</span>
-        <input id="term-input" placeholder="type a command…" onkeydown="if(event.key==='Enter'){termExec();}">
-        <button onclick="termExec()">Run</button>
+        <input id="term-input" placeholder="type a command…" autocomplete="off" spellcheck="false" onkeydown="termKey(event)">
+        <button id="term-run" onclick="termExec()">Run</button>
       </div>
     </div>
   </div>
@@ -619,7 +685,9 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         </div>
         <div class="row" style="margin-bottom:12px">
           <input id="git-commit-msg" placeholder="commit message" style="flex:1">
-          <button class="primary" onclick="gitCommit()">Commit (agent-attributed)</button>
+          <button class="primary" onclick="gitCommit(true)">Commit staged</button>
+          <button onclick="gitCommit(false)">Commit all</button>
+          <span id="git-notice" role="status"></span>
         </div>
         <div class="row">
           <button onclick="gitPush()">Push</button>
@@ -635,9 +703,9 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
     <div class="card" style="margin-top:14px">
       <h3>Diff</h3>
       <div class="row" style="margin-bottom:10px">
-        <button class="sm" onclick="gitDiff(false)">Unstaged</button>
-        <button class="sm" onclick="gitDiff(true)">Staged</button>
-        <button class="sm" onclick="gitRefresh()">↻</button>
+        <button class="ws-mode" id="git-unstaged" onclick="gitDiff(false)">Unstaged</button>
+        <button class="ws-mode" id="git-staged" onclick="gitDiff(true)">Staged</button>
+        <button class="sm" onclick="LOADERS.git()" aria-label="Refresh Git">↻</button>
       </div>
       <pre class="code" id="git-diff">(click a button)</pre>
     </div>
@@ -886,10 +954,10 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         <li><b>Dashboard</b> — the overview page: model, GitHub identity, recent tasks &amp; sessions.</li>
         <li><b>Agent</b> — where you talk to the AI and watch it work (chat + live activity).</li>
         <li><b>Tasks</b> — the history of jobs with their real status; click one to see its plan as a diagram.</li>
-        <li><b>Team103</b> — for very large goals: the work is split across many workers and checked by QA.</li>
-        <li><b>Workspace</b> — two tabs. <i>Files</i>: browse your project and click a file to view it. <i>Changes</i>: a diff-viewer that shows exactly what changed — green lines were added, red lines were removed; pick <i>Working tree</i> / <i>Staged</i> / <i>vs HEAD</i> to compare different snapshots. The number on the tab shows how many files changed.</li>
-        <li><b>Terminal</b> — run shell commands in the server's folder, from the browser.</li>
-        <li><b>Git</b> — commit, branch, push, pull, see differences — with the agent properly credited.</li>
+        <li><b>Multi-agent · Team103</b> — run selected roles and inspect each result, or use the separate Team103 worker flow.</li>
+        <li><b>Workspace</b> — browse projects, artifacts, visual tasks and Git changes. Edit UTF-8 text up to 200,000 bytes. Right-click a tree item or press Shift+F10 for path and terminal actions.</li>
+        <li><b>Terminal</b> — run commands on the server. Set a workspace starting directory; this is not a sandbox or persistent shell.</li>
+        <li><b>Git</b> — stage or unstage files, review diffs, commit staged or all changes, branch, push and pull.</li>
         <li><b>GitHub</b> — the agent's GitHub identity, plus creating/listing pull requests and issues.</li>
         <li><b>QA</b> — run the same verification the agent uses (build, tests, lint) yourself.</li>
         <li><b>Sessions</b> — past conversations; open one to read it or continue where you left off.</li>
@@ -944,6 +1012,11 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         <li><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Cmd</kbd>+<kbd>B</kbd> — hide or show the left navigation.</li>
         <li><kbd>Enter</kbd> — send the message you typed in the Agent panel.</li>
         <li><kbd>Shift</kbd>+<kbd>Enter</kbd> — new line inside the message box.</li>
+        <li><kbd>Ctrl/Cmd + /</kbd> — focus Agent. Drop or pick UTF-8 text files to attach them to the next prompt and saved chat.</li>
+        <li><kbd>Ctrl/Cmd + Shift + F</kbd> — filter loaded Workspace files. Expand folders to search their contents by name.</li>
+        <li><kbd>Ctrl/Cmd + S</kbd> — save the open Workspace editor. Add to context sends a selection or a snapshot to the Agent draft.</li>
+        <li><kbd>Ctrl/Cmd + `</kbd> — focus Terminal. Up and Down recall commands in this tab.</li>
+        <li><kbd>Ctrl/Cmd + Shift + G</kbd> — open Git.</li>
         <li><kbd>Esc</kbd> — close the navigation overlay on small screens.</li>
       </ul>
     </details>
@@ -1049,9 +1122,23 @@ if (mqMobile.addEventListener) {
   mqMobile.addEventListener('change', e => navApply(e.matches ? true
     : (localStorage.getItem(NAV_KEY) !== '1')));
 }
+function openPanel(id, focus) {
+  if (!$('panel-' + id).classList.contains('active')) document.querySelector(`[data-panel="${id}"]`).click();
+  if (focus) $(focus).focus();
+}
 document.addEventListener('keydown', e => {
-  if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
-    e.preventDefault(); toggleNav();
+  if (e.isComposing || e.defaultPrevented || e.altKey) return;
+  if (e.ctrlKey || e.metaKey) {
+    const key = e.key.toLowerCase();
+    if (e.key === 'b' || e.key === 'B') toggleNav();
+    else if (key === '/') openPanel('agent', 'chat-input');
+    else if (key === '`') openPanel('terminal', 'term-input');
+    else if (e.shiftKey && key === 'g') openPanel('git');
+    else if (e.shiftKey && key === 'f') {
+      wsShowTab('files'); openPanel('workspace', 'file-filter'); $('file-filter').select();
+    } else if (key === 's' && $('file-editor').getClientRects().length) saveFile();
+    else return;
+    e.preventDefault();
   }
   if (e.key === 'Escape' && mqMobile.matches
       && !document.body.classList.contains('nav-hidden')) navApply(true);
@@ -1163,6 +1250,7 @@ function agentConnect(sessionId) {
   clearTimeout(reconnectTimer);
   if (ws) ws.close();
   if (sessionId !== wsSession) {
+    clearContext();
     $('chat-msgs').replaceChildren(); $('activity-feed').replaceChildren();
     $('run-step').textContent = $('run-reason').textContent = $('run-tools').textContent = '—';
     $('browser-image').style.display = 'none';
@@ -1201,6 +1289,7 @@ function setRunState(s) {
   document.querySelectorAll('.msg-actions button:not(.copy)').forEach(b => b.disabled = runActive);
   if (!runActive) $('approvals').replaceChildren();
   $('chat-input').readOnly = !!pendingText;
+  document.querySelectorAll('#context-bar button').forEach(b => b.disabled = !!pendingText);
 }
 function endRun(s) {
   if (currentTurn && s !== 'connecting') syncTurn(currentTurn, streamingMsg);
@@ -1211,6 +1300,7 @@ function endRun(s) {
 function acceptDraft() {
   if (!pendingText) return;
   const message = addMsg('user', pendingText);
+  clearContext();
   $('chat-input').value = '';
   pendingText = '';
   return message;
@@ -1409,7 +1499,9 @@ function addMsg(role, text, saved) {
       const repeat = actionButton(row, role === 'user' ? 'Retry' : 'Regenerate', () => {
         if (runActive || !prompt.isConnected) return;
         const input = $('chat-input');
-        if (input.value.trim() && !confirm('Replace your draft and resend this prompt?')) return;
+        if (readingContext) return;
+        if ((input.value.trim() || attachments.length) && !confirm('Discard your draft and attachments and resend this prompt?')) return;
+        clearContext();
         input.value = prompt.querySelector('.body').textContent;
         agentSend();
       });
@@ -1432,6 +1524,76 @@ function actLine(text, cls) {
   while (feed.children.length > 300) feed.removeChild(feed.firstChild);
   feed.scrollTop = feed.scrollHeight;
 }
+const attachments = [];
+const contextLimit = 64 * 1024;
+let readingContext = false;
+function renderContext() {
+  const list = $('context-files');
+  list.replaceChildren();
+  const bytes = attachments.reduce((n, f) => n + f.size, 0);
+  $('context-total').textContent = `Drop text files here · ${bytes.toLocaleString()} / 65,536 bytes`;
+  $('context-clear').hidden = !attachments.length;
+  $('context-status').textContent = bytes ? 'Included in the next prompt and saved in chat history. Expand to review.' : '';
+  for (const file of attachments) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const detail = document.createElement('details');
+    detail.innerHTML = `<summary>${esc(file.name)} · ${file.size} B</summary><pre></pre>`;
+    detail.querySelector('pre').textContent = file.text;
+    row.append(detail);
+    actionButton(row, 'Remove', () => {
+      attachments.splice(attachments.indexOf(file), 1);
+      renderContext();
+    }).setAttribute('aria-label', 'Remove ' + file.name);
+    list.append(row);
+  }
+}
+function clearContext() {
+  attachments.length = 0;
+  renderContext();
+}
+async function attachFiles(files) {
+  if (readingContext || pendingText || !files.length) return;
+  const session = wsSession;
+  readingContext = true;
+  try {
+    const total = [...attachments, ...files].reduce((n, file) => n + file.size, 0);
+    if (total > contextLimit) throw Error('Attach up to 64 KiB of UTF-8 text in total.');
+    const batch = [];
+    for (const file of files) {
+      if (!file.name.trim() || file.name.length > 255 || /[\r\n]/.test(file.name)) throw Error('Invalid or long file name.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const text = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
+      if (!text || text.includes('\0')) throw Error('Choose nonempty UTF-8 text files only.');
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      batch.push({name:file.name, size:file.size, text, data:btoa(binary)});
+    }
+    if (session !== wsSession) return;
+    attachments.push(...batch);
+    renderContext();
+  } catch (e) {
+    if (session === wsSession) $('context-status').textContent = e instanceof TypeError ? 'Choose UTF-8 text files only.' : e.message;
+  } finally { readingContext = false; }
+}
+$('context-picker').onchange = e => {
+  attachFiles([...e.target.files]);
+  e.target.value = '';
+};
+const dropArea = $('chat-col');
+dropArea.ondragover = e => {
+  if (!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault(); dropArea.classList.add('dragging');
+};
+dropArea.ondragleave = e => {
+  if (!dropArea.contains(e.relatedTarget)) dropArea.classList.remove('dragging');
+};
+dropArea.ondrop = e => {
+  dropArea.classList.remove('dragging');
+  if (!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault(); attachFiles([...e.dataTransfer.files]);
+};
+
 function agentNewSession() {
   const sid = 'gui-' + Date.now().toString(36);
   $('agent-session').value = sid;
@@ -1441,9 +1603,13 @@ function agentNewSession() {
 async function agentSend() {
   const input = $('chat-input');
   const text = input.value.trim();
-  if (!text || runActive) return;
+  if (!text || runActive || readingContext) return;
   if (!wsSession) agentNewSession();
   const detached = $('agent-detach').checked;
+  if (detached && attachments.length) {
+    $('context-status').textContent = 'Turn off detached mode or remove the attachments before sending.';
+    return;
+  }
   if (!detached && ws?.readyState !== WebSocket.OPEN) {
     addMsg('system', 'Waiting for connection. Your draft is here; send again when connected.');
     return;
@@ -1460,7 +1626,9 @@ async function agentSend() {
   const msEl = $('agent-max-steps');
   if (!msEl.reportValidity()) return;
   if (msEl.value) payload.max_steps = msEl.valueAsNumber;
-  pendingText = text; runActive = true; setRunState('sending');
+  payload.files = attachments.map(({name, data}) => ({name, data}));
+  pendingText = [text, ...attachments.map(f => `Attached file: ${f.name}\n${f.text}`)].join('\n\n');
+  runActive = true; setRunState('sending');
   // v4.3.0: detached mode — the task runs as its own OS process and
   // survives server/browser shutdowns; monitor in Sessions → Detached runs.
   if (detached) {
@@ -1550,6 +1718,32 @@ async function taskDetail(taskId) {
 }
 
 /* ═════════════════════════ TEAM103 ═════════════════════════ */
+async function runPipeline() {
+  const goal = $('pipeline-goal').value.trim();
+  const mode = $('pipeline-mode').value;
+  const roles = [...document.querySelectorAll('#pipeline-roles :checked')].map(el => el.value);
+  const result = $('pipeline-result');
+  if (!goal || !roles.length) { result.textContent = 'Enter a goal and select at least one role.'; return; }
+  if (mode === 'build' && !confirm('Run with auto-approved tools outside Agent chat?')) return;
+  const controls = document.querySelectorAll('#pipeline-roles input, #pipeline-mode, #pipeline-goal, #pipeline-run');
+  controls.forEach(el => el.disabled = true);
+  result.textContent = 'Running: ' + roles.join(' → ');
+  const data = await apiPost('/multi-agent', {goal, mode, roles}).catch(e => ({error:e.message}));
+  controls.forEach(el => el.disabled = false);
+  const p = data.pipeline;
+  if (!p) { result.textContent = providerError(data, 'Pipeline unavailable'); return; }
+  const reviewed = p.stages.some(s => s.role_name === 'qa' && s.status === 'completed');
+  const verdict = !reviewed && p.verdict === 'approved' ? 'Completed without QA' : p.verdict;
+  result.textContent = `${p.pipeline_id} · ${verdict} · ${p.total_duration_s.toFixed(1)}s`;
+  for (const stage of p.stages) {
+    const detail = document.createElement('details');
+    detail.className = 'g';
+    detail.open = stage.status !== 'completed';
+    detail.innerHTML = `<summary>${esc(stage.role_name)} · ${statusBadge(stage.status)} · ${stage.duration_s.toFixed(1)}s</summary><pre></pre>`;
+    detail.querySelector('pre').textContent = stage.output;
+    result.append(detail);
+  }
+}
 async function team103Run() {
   const goal = $('t103-goal').value.trim();
   if (!goal) return;
@@ -1623,10 +1817,12 @@ LOADERS.workspace = async () => {
   wsShowTab(workspaceTab);
   wsUpdateChangesBadge();
 };
+let projectPath = '.';
 function wsSelectProject() {
-  $('fv-path').textContent = '(no file selected)';
-  $('fv-size').textContent = '';
-  $('file-content').textContent = 'Select a file to view it.';
+  if (!canLeaveFile()) { $('ws-project').value = projectPath; return; }
+  projectPath = $('ws-project').value;
+  $('file-filter').value = '';
+  showFile(null);
   loadDir($('ws-project').value, $('file-tree'));
   wsShowTab(workspaceTab);
 }
@@ -1671,7 +1867,7 @@ function wsShowTab(tab) {
   workspaceTab = tab;
   const changes = tab === 'changes', resources = tab === 'artifacts' || tab === 'tasks';
   document.querySelectorAll('.ws-tab').forEach(b => b.classList.toggle('active', b.id === 'ws-tab-' + tab));
-  $('ws-layout').style.display = tab === 'files' ? 'flex' : 'none';
+  $('file-tools').style.display = $('ws-layout').style.display = tab === 'files' ? 'flex' : 'none';
   $('ws-diff-layout').style.display = $('ws-diff-modes').style.display = changes ? 'flex' : 'none';
   $('ws-project').disabled = changes;
   $('ws-resources').style.display = resources ? 'grid' : 'none';
@@ -1791,6 +1987,23 @@ function wsShowFileDiff(f) {
     c.textContent = f.binary ? 'Binary file — no text diff.' : '(no textual changes)';
   }
 }
+function fileActions(entry, item) {
+  const dialog = $('file-actions');
+  dialog.textContent = entry.path;
+  actionButton(dialog, entry.dir ? 'Toggle folder' : 'Open file', () => {
+    dialog.close(); item.click();
+  });
+  const copy = actionButton(dialog, 'Copy relative path', async () => {
+    try { await navigator.clipboard.writeText(entry.path); dialog.close(); }
+    catch { copy.textContent = 'Copy failed'; }
+  });
+  actionButton(dialog, 'Terminal here', () => {
+    dialog.close();
+    openTerminal(entry.dir ? entry.path : entry.path.split('/').slice(0, -1).join('/') || '.');
+  });
+  actionButton(dialog, 'Cancel', () => dialog.close());
+  dialog.showModal();
+}
 async function loadDir(path, el, initial) {
   el.textContent = 'Loading…';
   const d = initial || await api(`/workspace/files?path=${encodeURIComponent(path || '.')}`).catch(e => ({error:e.message}));
@@ -1798,16 +2011,25 @@ async function loadDir(path, el, initial) {
   if (!d.entries) { el.textContent = providerError(d, 'Unavailable'); return; }
   el.innerHTML = '';
   (d.entries || []).forEach(e => {
-    const item = document.createElement('div');
+    const item = document.createElement('button');
     item.className = 'ft-item ' + (e.dir ? 'dir' : 'file');
-    item.innerHTML = `${e.dir ? '▸' : '·'} ${esc(e.name)} <span class="muted" style="margin-left:auto">${e.dir ? '' : fmtSize(e.size)}</span>`;
+    item.dataset.path = e.path;
+    item.setAttribute('aria-label', e.name);
+    item.oncontextmenu = ev => { ev.preventDefault(); fileActions(e, item); };
+    item.onkeydown = ev => {
+      if (ev.shiftKey && ev.key === 'F10') item.oncontextmenu(ev);
+    };
+    if (e.dir) item.setAttribute('aria-expanded', 'false');
+    item.innerHTML = `<span>${e.dir ? '▸' : '·'}</span>${esc(e.name)} <span class="muted" style="margin-left:auto">${e.dir ? '' : fmtSize(e.size)}</span>`;
     item.onclick = async (ev) => {
       ev.stopPropagation();
       if (e.dir) {
         let child = item.nextElementSibling;
-        if (child && child.classList.contains('ft-children')) { child.remove(); item.firstChild.textContent = '▸ '; }
+        const expanded = child?.classList.contains('ft-children');
+        item.setAttribute('aria-expanded', String(!expanded));
+        if (expanded) { child.remove(); item.firstChild.textContent = '▸'; }
         else {
-          item.firstChild.textContent = '▾ ';
+          item.firstChild.textContent = '▾';
           child = document.createElement('div');
           child.className = 'ft-children';
           item.after(child);
@@ -1819,70 +2041,220 @@ async function loadDir(path, el, initial) {
     };
     el.appendChild(item);
   });
-  if (!(d.entries || []).length) el.innerHTML = '<div class="empty" style="padding:8px">(empty)</div>';
+  if (!d.entries.length) el.innerHTML = '<div class="empty" style="padding:8px">(empty)</div>';
+  filterFiles();
+}
+let openFile = null, savingFile = false, fileRequest = 0;
+const editor = $('file-editor');
+function filterFiles() {
+  const query = $('file-filter').value.toLowerCase();
+  for (const item of document.querySelectorAll('.ft-item.file')) {
+    item.style.display = item.dataset.path.toLowerCase().includes(query) ? '' : 'none';
+    item.setAttribute('aria-current', String(item.dataset.path === openFile?.path));
+  }
+}
+function dirtyFile() {
+  return !editor.hidden && (!openFile.revision || editor.value !== openFile.content.replace(/\r\n/g, '\n'));
+}
+function markDirty() {
+  $('file-save').disabled = savingFile || !dirtyFile();
+  $('edit-status').textContent = dirtyFile() ? 'Unsaved' : '';
+}
+function canLeaveFile() {
+  return !savingFile && (!dirtyFile() || confirm('Discard unsaved changes?'));
+}
+window.addEventListener('beforeunload', e => {
+  if (dirtyFile()) { e.preventDefault(); e.returnValue = ''; }
+});
+function showFile(file) {
+  fileRequest++;
+  openFile = file;
+  editor.hidden = true;
+  $('file-content').hidden = false;
+  $('file-content').classList.toggle('empty', !file);
+  $('file-content').textContent = file?.content ?? 'Select a file to view it.';
+  $('fv-path').textContent = file?.path || '(no file selected)';
+  $('fv-size').textContent = file ? fmtSize(file.size) + (file.truncated ? ' (truncated)' : '') : '';
+  $('file-save').hidden = true;
+  $('file-reload').disabled = !file;
+  $('file-attach').disabled = !file?.revision;
+  const mixed = file?.content.includes('\r') && /[\r\n]/.test(file.content.replace(/\r\n/g, ''));
+  $('file-edit').disabled = !file?.revision || mixed;
+  $('edit-status').textContent = file && $('file-edit').disabled ? 'Read-only preview' : '';
+  filterFiles();
 }
 async function viewFile(path) {
+  if (!canLeaveFile()) return;
+  showFile(null);
+  const request = fileRequest;
   $('fv-path').textContent = path;
-  $('fv-size').textContent = '';
   $('file-content').textContent = 'Loading…';
   const d = await api(`/workspace/file?path=${encodeURIComponent(path)}`).catch(e => ({error:e.message}));
-  if ($('fv-path').textContent !== path) return;
+  if (request !== fileRequest) return;
   if (!d.path) { $('file-content').textContent = providerError(d, 'Unavailable'); return; }
-  $('fv-path').textContent = d.path;
-  $('fv-size').textContent = fmtSize(d.size) + (d.truncated ? ' (truncated)' : '');
-  $('file-content').classList.remove('empty');
-  $('file-content').textContent = d.content;
+  showFile(d);
+}
+function newFile() {
+  const path = prompt('New file path relative to selected project (existing folder)')?.trim();
+  if (!path || !canLeaveFile()) return;
+  showFile({path:projectPath === '.' ? path : `${projectPath}/${path}`, size:0, content:'', revision:null});
+  $('file-reload').disabled = true;
+  editFile();
+}
+function editFile() {
+  editor.value = openFile.content;
+  editor.hidden = false;
+  $('file-content').hidden = true;
+  $('file-edit').disabled = true;
+  $('file-attach').disabled = false;
+  $('file-save').hidden = false;
+  markDirty();
+  editor.focus();
+}
+async function saveFile() {
+  if (savingFile || !dirtyFile()) return;
+  const {path, revision} = openFile;
+  const content = openFile.content.includes('\r\n') ? editor.value.replace(/\n/g, '\r\n') : editor.value;
+  savingFile = editor.readOnly = $('file-save').disabled = true;
+  $('edit-status').textContent = 'Saving…';
+  const data = await api('/workspace/file', {method:'PUT', body:JSON.stringify({path, revision, content})}).catch(e => ({error:e.message}));
+  savingFile = editor.readOnly = false;
+  if (!data.revision) {
+    $('file-save').disabled = false;
+    $('edit-status').textContent = providerError(data, 'Save failed');
+    return;
+  }
+  openFile = data;
+  $('file-reload').disabled = false;
+  $('fv-size').textContent = fmtSize(data.size);
+  $('edit-status').textContent = 'Saved';
+  if (!revision) {
+    $('file-filter').value = '';
+    loadDir(projectPath, $('file-tree'));
+  }
+  WS_DIFF.loaded = false;
+  wsUpdateChangesBadge();
+}
+function attachWorkspace() {
+  const {selectionStart:start, selectionEnd:end} = editor;
+  const selected = !editor.hidden && start !== end;
+  const text = editor.hidden ? openFile.content : selected ? editor.value.slice(start, end) : editor.value;
+  const name = openFile.path + (selected ? ' (selection)' : '');
+  openPanel('agent', 'chat-input');
+  attachFiles([new File([text], name)]);
 }
 function fmtSize(n) { return n > 1048576 ? (n/1048576).toFixed(1)+'M' : n > 1024 ? (n/1024).toFixed(1)+'K' : n+'B'; }
 
 /* ═════════════════════════ TERMINAL ═════════════════════════ */
+const termHistory = [];
+let termIndex = 0, termDraft = '';
+function openTerminal(path = $('ws-project').value) {
+  $('term-cwd').value = path;
+  openPanel('terminal', 'term-input');
+}
+function termKey(e) {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') { termExec(); return; }
+  if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+  e.preventDefault();
+  if (termIndex === termHistory.length) termDraft = e.target.value;
+  termIndex = Math.max(0, Math.min(termHistory.length, termIndex + (e.key === 'ArrowUp' ? -1 : 1)));
+  e.target.value = termHistory[termIndex] ?? termDraft;
+}
 async function termExec() {
   const input = $('term-input');
-  const cmd = input.value.trim();
-  if (!cmd) return;
+  const command = input.value.trim();
+  const cwd = $('term-cwd').value || '.';
+  if (!command || $('term-run').disabled) return;
+  $('term-run').disabled = true;
+  $('term-state').textContent = 'Running…';
   input.value = '';
+  termHistory.push(command);
+  if (termHistory.length > 100) termHistory.shift();
+  termIndex = termHistory.length;
   const out = $('term-out');
-  out.innerHTML += `\n<span class="prompt-sym">$</span> ${esc(cmd)}\n`;
+  out.append(`\n[${cwd}] $ ${command}\n`);
   out.scrollTop = out.scrollHeight;
-  const r = await apiPost('/terminal/exec', {command: cmd, timeout: 60});
-  out.innerHTML += `<span style="color:var(--fg-dim)">${esc(r.stdout || '')}</span>` +
-                   (r.stderr ? `\n<span style="color:var(--red)">${esc(r.stderr)}</span>` : '') +
-                   `\n<span class="muted">↳ exit ${r.returncode}</span>\n`;
+  const r = await apiPost('/terminal/exec', {command, cwd, timeout:60}).catch(e => ({error:e.message}));
+  const status = r.returncode == null ? 'Failed' : `exit ${r.returncode}`;
+  out.append(r.stdout || '');
+  if (r.stderr || r.returncode == null) {
+    const error = document.createElement('span');
+    error.style.color = 'var(--red)';
+    error.textContent = r.stderr || providerError(r, 'Unavailable');
+    out.append(error);
+  }
+  out.append(`\n${status}${r.truncated ? ' · output truncated' : ''}\n`);
+  $('term-state').textContent = status;
+  $('term-run').disabled = false;
   out.scrollTop = out.scrollHeight;
 }
 
 /* ═════════════════════════ GIT ═════════════════════════ */
+let gitStaged = null, gitBusy = false;
 LOADERS.git = async () => {
-  const [st, log] = await Promise.all([api('/git/status'), api('/github/log?limit=12')]);
-  if (!st.is_repo) { $('git-status').innerHTML = '<div class="empty">Not a git repository.</div>'; return; }
-  $('git-status').innerHTML = `
-    <div class="kv"><span class="k">Branch</span><span class="v">${esc(st.branch)}</span></div>
-    <div class="kv"><span class="k">Changes</span><span class="v">${esc(st.status || 'clean')}</span></div>`;
+  if (gitStaged !== null) gitDiff(gitStaged);
+  const status = $('git-status');
+  status.textContent = 'Loading…';
+  $('git-log').replaceChildren();
+  const [st, log] = await Promise.all(['/git/status?details=true', '/github/log?limit=12'].map(path => api(path).catch(e => ({error:e.message}))));
+  if (!st.is_repo) { status.textContent = providerError(st, 'Not a git repository.'); return; }
+  status.innerHTML = `<div class="kv"><b>${esc(st.branch)}</b><span class="muted">Index / worktree</span></div>`;
+  if (!st.changes.length) status.append('No changes in this workspace.');
+  for (const file of st.changes) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const code = document.createElement('code');
+    code.textContent = `${file.index}${file.worktree}  ${file.path}`;
+    row.append(code);
+    if (file.editable) {
+      if (file.worktree !== ' ') actionButton(row, 'Stage', () => changeIndex(file, true));
+      if (![' ', '?'].includes(file.index)) actionButton(row, 'Unstage', () => changeIndex(file, false));
+    } else row.append('View only');
+    status.append(row);
+  }
+  if (st.truncated) status.append('Showing the first 500 changes.');
   $('git-log').innerHTML = (log.commits || []).map(c =>
     `<div class="kv"><span class="v" style="color:var(--accent)">${esc(c.sha)}</span>
      <span class="v" style="flex:1;padding-left:12px">${esc(c.subject)}</span>
      <span class="k">${esc(c.author)}</span></div>`).join('') || '<div class="empty">No commits.</div>';
 };
-async function gitBranch() {
-  const name = $('git-branch-name').value.trim();
-  if (!name) return;
-  const r = await apiPost('/github/branch', {branch: name});
-  alert(r.error ? r.error : `Switched to ${r.branch}`); LOADERS.git();
+async function gitAction(path, body, question) {
+  if (gitBusy || (question && !confirm(question))) return;
+  gitBusy = true;
+  const notice = $('git-notice');
+  notice.textContent = 'Working…';
+  const r = await apiPost(path, body).catch(e => ({error:e.message}));
+  notice.textContent = providerError(r, r.sha ? `Committed ${r.sha}` : 'Done');
+  if (r.committed && $('git-commit-msg').value.trim() === body.message) $('git-commit-msg').value = '';
+  WS_DIFF.loaded = false;
+  await LOADERS.git();
+  gitBusy = false;
 }
-async function gitCommit() {
-  const msg = $('git-commit-msg').value.trim();
-  if (!msg) { alert('Commit message required'); return; }
-  const r = await apiPost('/github/commit', {message: msg});
-  alert(r.error ? r.error : `Committed ${r.sha}\n\n${r.message}`);
-  $('git-commit-msg').value = ''; LOADERS.git();
+function changeIndex(file, stage) {
+  const partial = ![' ', '?'].includes(file.index) && file.worktree !== ' ';
+  gitAction('/git/index', {path:file.path, stage}, partial && `Replace the staged version of ${file.path}?`);
 }
-async function gitPush() { const r = await apiPost('/github/push', {}); alert(r.error ? r.error : `Pushed ${r.branch}\n${r.output || ''}`); LOADERS.git(); }
-async function gitPull() { const r = await apiPost('/github/pull', {}); alert(r.error ? r.error : `Pulled\n${r.output || ''}`); LOADERS.git(); }
-async function gitStash() { const r = await apiPost('/github/stash', {}); LOADERS.git(); }
-async function gitStashPop() { const r = await apiPost('/github/stash', {branch: 'pop'}); LOADERS.git(); }
+function gitBranch() {
+  const branch = $('git-branch-name').value.trim();
+  if (branch) gitAction('/github/branch', {branch}, `Create and switch to ${branch}?`);
+}
+function gitCommit(staged_only) {
+  const message = $('git-commit-msg').value.trim();
+  if (!message) { $('git-notice').textContent = 'Commit message required'; return; }
+  gitAction('/github/commit', {message, staged_only}, staged_only ? 'Commit the entire staged index?' : 'Stage and commit ALL repository changes, including untracked files?');
+}
+function gitPush() { gitAction('/github/push', {}, 'Push this branch to origin?'); }
+function gitPull() { gitAction('/github/pull', {}, 'Pull changes from origin?'); }
+function gitStash() { gitAction('/github/stash', {}, 'Stash local changes?'); }
+function gitStashPop() { gitAction('/github/stash', {branch:'pop'}, 'Apply and pop the latest stash?'); }
 async function gitDiff(staged) {
-  const r = await api(`/github/diff?staged=${staged}`);
-  $('git-diff').textContent = r.diff || '(no changes)';
+  gitStaged = staged;
+  $('git-staged').classList.toggle('active', staged);
+  $('git-unstaged').classList.toggle('active', !staged);
+  $('git-diff').textContent = 'Loading…';
+  const r = await api(`/github/diff?staged=${staged}`).catch(e => ({error:e.message}));
+  if (gitStaged === staged) $('git-diff').textContent = providerError(r, r.diff || '(no changes)');
 }
 
 /* ═════════════════════════ GITHUB ═════════════════════════ */

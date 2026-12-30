@@ -17,8 +17,12 @@ Run with:
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
+import stat
+import subprocess
+import tempfile
 import time
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any, Optional
@@ -29,7 +33,7 @@ if TYPE_CHECKING:
 from pathlib import Path
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.security import APIKeyHeader
@@ -736,46 +740,150 @@ async def workspace_files(path: str = "."):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/workspace/file", dependencies=[Depends(require_api_key)])
-async def workspace_file(path: str, max_bytes: int = 200000):
-    """v4.0.1: read a workspace file (confined to cwd, size-capped)."""
+_EDITOR_BYTES = 200_000
+
+
+def _literal_workspace_file(path: str) -> Path:
     target = _workspace_path(path)
-    max_bytes = max(1, min(max_bytes, 200000))
+    if not path or Path(path).is_absolute() or '..' in Path(path).parts or target != Path.cwd() / path:
+        raise HTTPException(400, 'Choose a relative workspace file without symlinks.')
+    return target
+
+
+def _file_snapshot(path: str, target: Path, limit: int) -> dict:
     if not target.is_file():
-        raise HTTPException(status_code=404, detail="not a file")
+        raise HTTPException(404, 'not a file')
+    with target.open('rb') as f:
+        size = os.fstat(f.fileno()).st_size
+        raw = f.read(limit + 1)
+    truncated = size > limit or len(raw) > limit
+    content = raw[:limit].decode('utf-8', errors='replace')
+    text = '\0' not in content and content.encode('utf-8') == raw[:limit]
+    revision = hashlib.sha256(raw).hexdigest() if text and not truncated else None
+    return dict(path=path, size=size, truncated=truncated, content=content, revision=revision)
+
+
+@app.get("/workspace/file", dependencies=[Depends(require_api_key)])
+async def workspace_file(path: str, max_bytes: int = _EDITOR_BYTES):
     try:
-        size = target.stat().st_size
-        with target.open('rb') as f:
-            content = f.read(max_bytes).decode('utf-8', errors='replace')
-        return {"path": path, "size": size, "truncated": size > max_bytes,
-                "content": content}
-    except OSError as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return _file_snapshot(path, _workspace_path(path), max(1, min(max_bytes, _EDITOR_BYTES)))
+    except OSError as exc:
+        raise HTTPException(500, 'Cannot read file.') from exc
+
+
+class WorkspaceEdit(BaseModel):
+    path: str
+    content: str
+    revision: Optional[str]
+
+
+async def require_workspace_write(request: Request, _: None = Depends(require_api_key)) -> None:
+    origin = request.headers.get('origin')
+    if (not _API_KEY and origin and origin not in _allowed_origins
+            and origin != f'{request.url.scheme}://{request.url.netloc}'):
+        raise HTTPException(403, 'Workspace writes require a trusted origin.')
+
+
+@app.put('/workspace/file', dependencies=[Depends(require_workspace_write)])
+async def save_workspace_file(req: WorkspaceEdit):
+    target = _literal_workspace_file(req.path)
+    data = req.content.encode('utf-8')
+    if b'\0' in data or len(data) > _EDITOR_BYTES:
+        raise HTTPException(400, 'Save UTF-8 text up to 200,000 bytes.')
+    try:
+        if req.revision is None:
+            with target.open('xb') as f:
+                f.write(data)
+        else:
+            current = _file_snapshot(req.path, target, _EDITOR_BYTES)
+            if current['revision'] != req.revision:
+                raise HTTPException(409, 'File changed or is read-only. Copy your edits before reloading.')
+            mode = target.stat().st_mode
+            if not mode & 0o222 or not os.access(target, os.W_OK):
+                raise HTTPException(403, 'File is read-only.')
+            f = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+            temp = Path(f.name)
+            try:
+                with f:
+                    f.write(data)
+                temp.chmod(stat.S_IMODE(mode) & 0o777)
+                temp.replace(target)
+            finally:
+                temp.unlink(missing_ok=True)
+        return dict(path=req.path, content=req.content, size=len(data), truncated=False,
+                    revision=hashlib.sha256(data).hexdigest())
+    except FileExistsError as exc:
+        raise HTTPException(409, 'File already exists.') from exc
+    except OSError as exc:
+        raise HTTPException(400, 'Cannot save file. Check the directory and permissions.') from exc
 
 
 @app.get("/git/status", dependencies=[Depends(require_api_key)])
-async def git_status():
-    """v4.0.1 (mission §14 — GUI Git panel): branch, changed files,
-    recent commits. Graceful when cwd is not a repository."""
-    import subprocess
-
-    def _run(cmd):
+def git_status(details: bool = False):
+    def run(*args):
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True,
-                                 timeout=10, cwd=".")
-            return out.stdout.strip() if out.returncode == 0 else None
-        except Exception:
+            out = subprocess.run(['git', *args], capture_output=True, timeout=10)
+            if not out.returncode:
+                return out.stdout.decode('utf-8', errors='replace').rstrip('\n')
+        except (OSError, subprocess.TimeoutExpired):
             return None
 
-    branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+    branch = run('symbolic-ref', '--short', 'HEAD') or run('rev-parse', '--abbrev-ref', 'HEAD')
     if branch is None:
-        return {"is_repo": False}
-    return {
-        "is_repo": True,
-        "branch": branch,
-        "status": _run(["git", "status", "--porcelain"]),
-        "log": _run(["git", "log", "--oneline", "-10"]),
-    }
+        return {'is_repo': False}
+    result = dict(is_repo=True, branch=branch, status=run('status', '--porcelain'),
+                  log=run('log', '--oneline', '-10'))
+    if details:
+        prefix = run('rev-parse', '--show-prefix')
+        raw = run('status', '--porcelain', '-z', '--no-renames', '-uall', '--', '.')
+        if raw is None or prefix is None:
+            raise HTTPException(400, 'Cannot read repository changes.')
+        entries = raw.split('\0')[:-1]
+        changes = []
+        for entry in entries[:500]:
+            path = entry[3:].removeprefix(prefix)
+            try:
+                target = _literal_workspace_file(path)
+                editable = not target.is_dir() and '\ufffd' not in path
+            except HTTPException:
+                editable = False
+            changes.append(dict(path=path, index=entry[0], worktree=entry[1], editable=editable))
+        result.update(changes=changes, truncated=len(entries) > len(changes))
+    return result
+
+
+class GitIndexRequest(BaseModel):
+    path: str
+    stage: StrictBool
+
+
+@app.post('/git/index', dependencies=[Depends(require_workspace_write)])
+def git_index(req: GitIndexRequest):
+    target = _literal_workspace_file(req.path)
+    if target.is_dir() or target == Path.cwd():
+        raise HTTPException(400, 'Select an individual file.')
+
+    def run(*args):
+        return subprocess.run(['git', '--literal-pathspecs', *args], capture_output=True, timeout=10)
+
+    try:
+        if not target.exists():
+            # A missing directory is still a recursive pathspec for tracked deletions.
+            prefix = run('rev-parse', '--show-prefix').stdout.rstrip(b'\n')
+            status = run('status', '--porcelain', '-z', '--no-renames', '--', req.path)
+            if status.returncode or status.stdout[3:] != prefix + os.fsencode(req.path) + b'\0':
+                raise HTTPException(400, 'Select one deleted file.')
+        if req.stage:
+            result = run('add', '--', req.path)
+        elif run('rev-parse', '--verify', 'HEAD').returncode == 0:
+            result = run('restore', '--staged', '--', req.path)
+        else:
+            result = run('rm', '--cached', '--', req.path)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(400, 'Unable to update the Git index.') from exc
+    if result.returncode:
+        raise HTTPException(400, result.stderr.decode(errors='replace')[:500])
+    return {'path': req.path, 'staged': req.stage}
 
 
 # ─── Workspace diff-viewer (v4.2.0 — mission follow-up) ────────────────────
@@ -1093,6 +1201,7 @@ class GitOpRequest(BaseModel):
     message: Optional[str] = None      # commit message
     branch: Optional[str] = None       # branch name
     paths: Optional[list[str]] = None  # files to add
+    staged_only: StrictBool = False
     remote: str = "origin"
 
 
@@ -1153,7 +1262,7 @@ async def github_commit(req: GitOpRequest):
     if not req.message:
         raise HTTPException(status_code=400, detail="message required")
     try:
-        return _gh().commit(req.message)
+        return _gh().commit(req.message, add_all=not req.staged_only)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)[:400])
 
@@ -1248,23 +1357,24 @@ async def github_create_pr(req: PROpRequest):
 class TerminalRequest(BaseModel):
     command: str
     timeout: int = 30
+    cwd: str = '.'
 
 
 @app.post("/terminal/exec", dependencies=[Depends(require_api_key)])
 async def terminal_exec(req: TerminalRequest):
-    """v4.0.1 (mission §14 — GUI Terminal panel): run a command in the
-    server's working directory. Protected by the server API key when
-    configured; output is capped."""
-    import subprocess as _sp
     if not req.command.strip():
         raise HTTPException(status_code=400, detail="command required")
+    cwd = _workspace_path(req.cwd)
+    if not cwd.is_dir():
+        raise HTTPException(400, 'Select a workspace directory.')
     try:
         proc = await asyncio.to_thread(
-            _sp.run, req.command, shell=True,
-            capture_output=True, text=True, timeout=max(1, min(req.timeout, 120)),
-            cwd=os.getcwd())
+            subprocess.run, req.command, shell=True,
+            capture_output=True, text=True, errors='replace', timeout=max(1, min(req.timeout, 120)),
+            cwd=cwd)
         return {
             "returncode": proc.returncode,
+            "truncated": len(proc.stdout) > 20000 or len(proc.stderr) > 8000,
             "stdout": proc.stdout[:20000],
             "stderr": proc.stderr[:8000],
         }
@@ -1580,12 +1690,12 @@ async def run_multi_agent(req: MultiAgentRequest):
     try:
         orchestrator = MultiAgentOrchestrator(mode=mode, pipeline=req.roles)
         try:
-            result = await orchestrator.run(req.goal)
+            pipeline = await orchestrator.run_pipeline(req.goal)
         finally:
             orchestrator.db.close()
     except OrchestratorError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"result": result}
+    return {'result': pipeline.to_summary(), 'pipeline': pipeline}
 
 
 class Team103Request(BaseModel):
