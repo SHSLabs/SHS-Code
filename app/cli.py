@@ -68,7 +68,7 @@ ROLE_EMOJI = {"user": "👤", "assistant": "🤖", "tool": "🔧", "system": "�
 
 SLASH_COMMANDS = [
     "/help", "/status", "/version", "/tasks", "/task", "/resume", "/pause",
-    "/stop", "/continue", "/model", "/models", "/providers", "/provider",
+    "/stop", "/continue", "/model", "/models", "/providers", "/provider", "/thinking",
     "/skills", "/skill", "/mcp", "/tools", "/channels", "/connectors",
     "/config", "/context", "/checkpoint", "/history", "/files", "/search",
     "/git", "/doctor", "/log", "/debug", "/clear", "/new", "/bg",
@@ -447,7 +447,14 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
             "    /models            — available models\n"
             "    /providers         — configured providers (built-in + custom)\n"
             "    /provider <n> [model] — switch provider (optionally set model)\n"
-            "    /provider add|remove|set-key ... — manage custom providers\n"
+            "    /provider add <name> <type> <url|-> <model> [key] [rpm]\n"
+            "    /provider remove <name> | set-key|add-key <name> <key>\n"
+            "    /provider models <name> <model> ... — save additional models\n"
+            "    /provider test <name> [model] — small completion (may incur cost)\n"
+            "    /provider discover <name> — query remote model list\n"
+            "    /provider thinking <name> on|off — declare reasoning_effort support\n"
+            "    /thinking [default|low|medium|high] — show/set reasoning effort\n"
+            "    One task: shscode --provider NAME --model MODEL --thinking LEVEL -- PROMPT\n"
             "  Memory\n"
             "    /memory            — persistent long-term memory entries\n"
             "    /remember <text>   — store a persistent memory\n"
@@ -769,6 +776,20 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
         return f"SPAWN_PROMPT:{last}"
 
     # ------------------------------------------------------------------ model switch
+    if command == '/thinking':
+        from app.config import Config
+        cfg = Config.get()
+        if not arg:
+            return f'Thinking level: {cfg.llm.thinking_level}'
+        if agent is None or not hasattr(agent, 'llm'):
+            return 'No agent active.'
+        try:
+            candidate = cfg.llm_candidate(thinking_level=arg.strip().lower())
+        except ValueError as exc:
+            return f'Error: {exc}'
+        await agent.llm.switch(candidate=candidate, persist=True)
+        return f'Thinking level: {candidate.llm.thinking_level}'
+
     if command == "/model":
         if agent is None or not hasattr(agent, "llm"):
             return "No agent active."
@@ -816,14 +837,16 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
             lines = ["Built-in providers:",
                      "  openai · anthropic · google · mistral · bedrock · universal",
                      "  openrouter · lmstudio · groq · together · perplexity · ollama · gguf · huggingface",
-                     f"Active: {info.get('provider', '')} / {info.get('model', '')}",
+                     f"Active: {info.get('profile_id') or info.get('provider', '')} / {info.get('model', '')}",
                      "\nCustom providers:"]
             custom = reg.list(masked=True)
             if not custom:
                 lines.append("  (none) — add one: /provider add <name> openai-compat <base_url> <model> [api_key]")
             for p in custom:
                 lines.append(f"  {p['name']} ({p['api_type']}) model={p.get('model', '-')} "
-                             f"key={p.get('api_key', '-')} rpm={p.get('rpm') or '-'} "
+                             f"url={p.get('base_url') or '-'} key={p.get('api_key', '-')} rpm={p.get('rpm') or '-'} "
+                             f"thinking={p.get('thinking_support') if p.get('thinking_support') is not None else 'unknown'} "
+                             f"context={p.get('context_limit') or 'unknown'} output={p.get('output_limit') or 'unknown'} "
                              f"{'[enabled]' if p.get('enabled') else '[disabled]'}")
             return "\n".join(lines)
         sub = arg.split()
@@ -847,25 +870,49 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
                         tok = tok[4:]
                     if tok.isdigit():
                         rpm = int(tok)
-                e = reg.add(name=sub[1], api_type=sub[2], base_url=sub[3],
+                e = reg.add(name=sub[1], api_type=sub[2], base_url='' if sub[3] == '-' else sub[3],
                             model=sub[4], api_key=api_key, rpm=rpm)
                 return (f"Provider '{e['name']}' registered (persisted to ~/.shscode/providers.json).\n"
                         f"Switch to it: /provider {e['name']}")
             except ValueError as ex:
                 return f"Error: {ex}"
-        if sub[0] == "remove" and len(sub) > 1:
-            return f"Removed {sub[1]}." if reg.remove(sub[1]) else f"No provider named {sub[1]}."
-        if sub[0] == "set-key" and len(sub) > 2:
-            e = reg.get(sub[1])
-            if not e:
-                return f"No provider named {sub[1]}."
-            # SHS Code FIX: stored entries carry 'added_at' (and possibly other
-            # bookkeeping keys) which ProviderRegistry.add() does not accept —
-            # spreading them raised TypeError and the key was never updated.
-            ctor_keys = {"name", "api_type", "base_url", "model", "api_key", "rpm"}
-            reg.add(**{**{k: v for k, v in e.items() if k in ctor_keys},
-                       "api_key": sub[2]})
-            return f"API key updated for {sub[1]} (masked: {'*' * 8})."
+        if sub[0] == 'remove' and len(sub) > 1:
+            if Config.get().llm.profile_id == sub[1].lower():
+                return 'Switch away from this profile before removing it.'
+            return f'Removed {sub[1]}.' if reg.remove(sub[1]) else f'No provider named {sub[1]}.'
+        if sub[0] in ('test', 'discover') and len(sub) > 1:
+            try:
+                if sub[0] == 'test':
+                    result = await reg.test_connection(sub[1], sub[2] if len(sub) > 2 else None)
+                else:
+                    result = await reg.discover_models(sub[1])
+            except ValueError as exc:
+                return f'Error: {exc}'
+            detail = result.get('error') or ', '.join(result.get('models', [])) or result.get('model', '')
+            return f"{result['operation']} {result['profile_id']}: {result['status']} {detail}".strip()
+        if sub[0] in ('set-key', 'add-key', 'models', 'thinking') and len(sub) > 2:
+            try:
+                if sub[0] == 'models':
+                    reg.update(sub[1], models=sub[2:])
+                    return f'Models saved for {sub[1]}.'
+                if sub[0] == 'thinking':
+                    if sub[2] not in ('on', 'off'):
+                        return 'Usage: /provider thinking <name> on|off'
+                    reg.update(sub[1], thinking_support=sub[2] == 'on')
+                elif sub[0] == 'add-key':
+                    reg.update(sub[1], add_key=sub[2])
+                else:
+                    reg.update(sub[1], api_key=sub[2])
+                if agent and Config.get().llm.profile_id == sub[1].lower():
+                    current = Config.get().llm
+                    level = 'default' if sub[0] == 'thinking' and sub[2] == 'off' else current.thinking_level
+                    candidate = Config.get().llm_candidate(profile_id=sub[1], model=current.model, thinking_level=level)
+                    await agent.llm.switch(candidate=candidate, persist=True)
+            except ValueError as exc:
+                return f'Error: {exc}'
+            if sub[0] == 'thinking':
+                return f'Thinking support for {sub[1]}: {sub[2]}.'
+            return f'API key updated for {sub[1]} (masked: ********).'
         # /provider <name> [model] — switch
         name = sub[0]
         model = sub[1] if len(sub) > 1 else None
@@ -1154,7 +1201,10 @@ async def _handle_slash(cmd: str, agent=None, session_id: str = "",
         return (
             "Effective configuration (secrets masked):\n"
             f"  provider:    {llm.provider}\n"
+            f"  profile:     {llm.profile_id or '-'}\n"
             f"  model:       {llm.model}\n"
+            f"  thinking:    {llm.thinking_level}\n"
+            f"  context:     {llm.context_limit or 'unknown'}\n"
             f"  base_url:    {llm.base_url or '-'}\n"
             f"  api_key:     {_mask(llm.api_key)}\n"
             f"  max_tokens:  {llm.max_tokens}  temperature: {llm.temperature}\n"
@@ -2025,7 +2075,12 @@ def _get_session():
         from pathlib import Path
         history_file = Path(env.home_dir()) / ".cli_history"
         history_file.parent.mkdir(parents=True, exist_ok=True)
-        return PromptSession(history=FileHistory(str(history_file)))
+        class SafeHistory(FileHistory):
+            def append_string(self, string):
+                if not re.match(r'^\s*/provider\s+(add|set-key|add-key)\b', string, re.I):
+                    super().append_string(string)
+
+        return PromptSession(history=SafeHistory(str(history_file)))
     except ImportError:
         return None
 
@@ -2203,7 +2258,7 @@ async def _interactive_loop(skin_name: str = "default", session_id=None, continu
         if user_input.startswith("/"):
             active = runtime.get('current_run_task')
             if active and not active.done() and user_input.split()[0].lower() in (
-                    '/new', '/resume', '/sessions', '/model', '/provider', '/compress'):
+                    '/new', '/resume', '/sessions', '/model', '/provider', '/thinking', '/compress'):
                 _print_message('system', 'Wait for this run or use /stop before changing sessions or settings.', skin)
                 continue
             try:
@@ -2360,6 +2415,9 @@ def _main() -> None:
     parser.add_argument("prompt", nargs="*", help="Task prompt (omit for interactive shell)")
     parser.add_argument("--skin", default="default", choices=list(SKINS.keys()), help="UI skin")
     parser.add_argument("--model", help="Override LLM model")
+    parser.add_argument('--provider', metavar='NAME', help='Use a saved provider profile for this task')
+    parser.add_argument('--thinking', '--thinking-level', choices=('default', 'low', 'medium', 'high'),
+                        help='Reasoning effort for this task (supported models only)')
     parser.add_argument("--profile", help="Config profile name")
     parser.add_argument("--session", metavar="ID", help="Continue a specific session (conversation history is restored)")
     parser.add_argument("--continue", dest="continue_last", action="store_true",
@@ -2398,7 +2456,7 @@ def _main() -> None:
     if args.profile:
         os.environ["SHSCODE_PROFILE"] = args.profile
 
-    if args.model:
+    if args.model and not args.prompt:
         os.environ["LLM_MODEL_OVERRIDE"] = args.model
 
     if args.no_color:
@@ -2413,6 +2471,14 @@ def _main() -> None:
     except Exception:
         pass
 
+    from app.config import Config
+    if args.provider or args.thinking or (args.model and args.prompt):
+        with Config.get().for_task(profile_id=args.provider, model=args.model, thinking_level=args.thinking):
+            return _launch(args, parser)
+    return _launch(args, parser)
+
+
+def _launch(args, parser) -> None:
     from app.config import Config
     if Config.get().llm.provider == 'mock':
         print('Demo mode (MockLLM): responses are simulated. Configure [llm] in config.toml '
@@ -2453,6 +2519,10 @@ def _main() -> None:
 
             session_id, created = asyncio.run(detached_session())
             daemon_argv = ["-m", "app"]
+            if args.provider:
+                daemon_argv += ['--provider', args.provider]
+            if args.thinking:
+                daemon_argv += ['--thinking', args.thinking]
             if args.model:
                 daemon_argv += ["--model", args.model]
             if args.profile:

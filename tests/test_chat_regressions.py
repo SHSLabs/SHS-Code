@@ -388,6 +388,31 @@ def test_unknown_provider_cli(tmp_path):
     assert result.returncode and 'no-such-backend' in result.stderr
 
 
+def test_profile_task_override_and_restart(tmp_path, provider):
+    url, requests = provider
+    result = cli(tmp_path, stdin=(
+        f'/provider add primary openai-compat {url} one private-primary\n'
+        f'/provider add secondary openai-compat {url} two private-secondary\n'
+        '/provider models secondary two-b two-c\n/provider add-key secondary private-extra\n'
+        '/provider set-key secondary private-new\n/provider thinking secondary on\n'
+        '/provider primary\n/providers\n/models\n/provider test secondary two-c\n/exit\n'))
+    assert result.returncode == 0, result.stderr
+    assert 'connection secondary: ok' in result.stdout
+    assert 'two-b' in result.stdout and requests[-1]['model'] == 'two-c'
+    home = tmp_path / '.shscode'
+    persisted = (home / 'config.yaml').read_text()
+    assert 'private-' not in result.stdout + result.stderr + persisted + (home / 'providers.json').read_text()
+    run = cli(tmp_path, '--provider', 'secondary', '--model', 'two-b', '--thinking', 'high', '--', 'Hello')
+    assert run.returncode == 0, run.stderr
+    assert requests[-1]['model'] == 'two-b' and requests[-1]['reasoning_effort'] == 'high'
+    assert (home / 'config.yaml').read_text() == persisted
+    assert cli(tmp_path, 'Hi').returncode == 0
+    assert requests[-1]['model'] == 'one' and 'reasoning_effort' not in requests[-1]
+    invalid = cli(tmp_path, '--provider', 'primary', '--thinking', 'low', 'Hi')
+    assert invalid.returncode and 'unsupported' in invalid.stderr
+    assert (home / 'config.yaml').read_text() == persisted
+
+
 def test_registered_provider_switch(tmp_path, provider):
     url, requests = provider
     (tmp_path / 'config.toml').write_text('[llm]\nprovider="universal"\nbase_url="http://localhost:1"\n'

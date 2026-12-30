@@ -213,6 +213,7 @@ class UniversalClient:
         self.max_tokens = kwargs.get("max_tokens", 8192)
         self.temperature = kwargs.get("temperature", 0.0)
         self._extra_headers: dict[str, str] = kwargs.get("extra_headers", {})
+        self.thinking_level = kwargs.get('thinking_level', 'default')
         # SHS Code FIX (timeout regression): honor the configured timeout exactly.
         # None/0 means "not configured" -> adaptive default (long-thinking models
         # get 30 min, regular models 10 min). An explicit value is never clamped.
@@ -430,6 +431,8 @@ class UniversalClient:
             "max_tokens": self.max_tokens,
             "temperature": self.temperature,
         }
+        if self.thinking_level != 'default':
+            payload['reasoning_effort'] = self.thinking_level
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -453,6 +456,7 @@ class OpenAIClient:
         configured_timeout = getattr(cfg, 'timeout', None)
         timeout_val = _get_adaptive_timeout(cfg.model, configured_timeout)
         self._base_url = cfg.base_url or None
+        self.thinking_level = getattr(cfg, 'thinking_level', 'default')
         self._timeout = timeout_val
         self._c = AsyncOpenAI(api_key=cfg.api_key, base_url=cfg.base_url or None, timeout=timeout_val)
         self.model: str = cfg.model
@@ -478,6 +482,10 @@ class OpenAIClient:
             model=self.model, messages=messages,
             max_tokens=self.max_tokens, temperature=self.temperature,
         )
+        if self.thinking_level != 'default':
+            kwargs['reasoning_effort'] = self.thinking_level
+            kwargs['max_completion_tokens'] = kwargs.pop('max_tokens')
+            kwargs.pop('temperature')
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
@@ -511,7 +519,8 @@ class AnthropicClient:
         # None/0 means "not configured" -> adaptive default.
         configured_timeout = getattr(cfg, 'timeout', None)
         timeout_val = _get_adaptive_timeout(cfg.model, configured_timeout)
-        self._c = AsyncAnthropic(api_key=cfg.api_key, timeout=timeout_val)
+        self._base_url = getattr(cfg, 'base_url', None)
+        self._c = AsyncAnthropic(api_key=cfg.api_key, timeout=timeout_val, base_url=self._base_url)
         self.model: str = cfg.model
         self.max_tokens: int = cfg.max_tokens
         self.temperature: float = cfg.temperature
@@ -597,7 +606,7 @@ class AnthropicClient:
         client = self._c
         if api_key and api_key != self._c.api_key:
             # Different key — create a one-off client (rare, only on credential rotation)
-            client = AsyncAnthropic(api_key=api_key)
+            client = AsyncAnthropic(api_key=api_key, base_url=self._base_url)
         # v3.1 FIX (context loss): only the FIRST system message survived this
         # conversion — every mid-conversation system block (plan, PERSISTENT
         # MEMORY, PROJECT INTELLIGENCE, mode, chat directive, plan refresh)
@@ -892,7 +901,9 @@ class LLM:
     """
 
     def __init__(self, token_budget: int = 0, *, cfg=None) -> None:
+        self._cfg = cfg
         cfg = cfg or Config.get()
+        self._settings = cfg.llm
         # Use config budget if caller did not override
         effective_budget = token_budget if token_budget > 0 else cfg.token_budget
         self.token_budget = TokenBudget(max_tokens=effective_budget)
@@ -953,6 +964,9 @@ class LLM:
             raise OSError('Could not save model settings. Check the active config file.')
         await self.cleanup_backend()
         cfg._data.llm = llmc
+        self._settings = llmc
+        if self._cfg is not None:
+            self._cfg = candidate
         self._backend = replacement._backend
         self._backend_closed = False
         self._pool = replacement._pool
@@ -1003,6 +1017,10 @@ class LLM:
         return {
             "provider": self._provider,
             "model": self._model,
+            'profile_id': getattr(self._settings, 'profile_id', None),
+            'thinking_level': getattr(self._settings, 'thinking_level', 'default'),
+            'context_limit': getattr(self._settings, 'context_limit', None),
+            'output_limit': getattr(self._settings, 'max_tokens', None),
             "base_url": self._base_url,
             "backend": type(self._backend).__name__,
             "pool_size": (self._pool.size if self._pool else 0),
@@ -1026,7 +1044,7 @@ class LLM:
           2. provider default — NVIDIA NIM endpoints resolve to 40 RPM
           3. anything else — no limiter; only server-side 429s throttle
         """
-        cfg = Config.get()
+        cfg = getattr(self, '_cfg', None) or Config.get()
         rl = getattr(cfg.llm, "rate_limit", None)
         if rl is None or not getattr(rl, "enabled", True):
             return None
@@ -1046,6 +1064,10 @@ class LLM:
         # FIX SPEC §3: wire config extra_api_keys into the pool so every
         # request can rotate across primary + standby credentials.
         extra = list(getattr(cfg.llm, "extra_api_keys", None) or [])
+        if getattr(cfg.llm, 'profile_id', None):
+            # Ambient vendor and LLM_API_KEY_* credentials belong to other endpoints.
+            keys = list(dict.fromkeys(k for k in [cfg.llm.api_key, *extra] if k))
+            return CredentialPool.from_env(keys) if keys else None
         return build_pool_from_config(provider, cfg.llm.api_key, extra_keys=extra)
 
     def _fallback_models(self) -> list[str]:
@@ -1056,7 +1078,7 @@ class LLM:
         retry budget (or 404s as model-not-found). Empty when disabled.
         """
         try:
-            cfg = Config.get()
+            cfg = getattr(self, '_cfg', None) or Config.get()
             fb = getattr(cfg.llm, "fallback", None)
             if fb is None or not getattr(fb, "enabled", False):
                 return []
@@ -1081,6 +1103,8 @@ class LLM:
 
     def _build_backend(self, cfg: Any) -> Any:
         provider = (cfg.llm.provider or "").lower().strip()
+        if getattr(cfg.llm, 'thinking_level', 'default') != 'default':
+            cfg.llm.check_thinking()
         if provider == "mock":
             logger.info("Using MockLLM")
             return MockLLM()
@@ -1104,7 +1128,7 @@ class LLM:
             logger.info(f"Using Ollama router: {base_url} model={model}")
             # A mobile profile binds credentials to one endpoint. An explicit
             # empty key also prevents reuse after switching Ollama servers.
-            if os.getenv('SHSCODE_MOBILE_PROVIDER'):
+            if os.getenv('SHSCODE_MOBILE_PROVIDER') or getattr(cfg.llm, 'profile_id', None):
                 return OllamaRouter(model=model, base_url=base_url, api_key=cfg.llm.api_key or '')
             return OllamaRouter(model=model, base_url=base_url)
         if provider in ("huggingface", "hf"):
@@ -1122,6 +1146,7 @@ class LLM:
                 base_url=cfg.llm.base_url, api_key=cfg.llm.api_key or "none",
                 model=cfg.llm.model, max_tokens=cfg.llm.max_tokens,
                 temperature=cfg.llm.temperature, extra_headers=cfg.llm.extra_headers or {},
+                thinking_level=getattr(cfg.llm, 'thinking_level', 'default'),
                 timeout=cfg.llm.timeout,
             )
         if provider in ('openai', 'anthropic', 'google', 'gemini', 'mistral') and not cfg.llm.api_key:
@@ -1184,7 +1209,8 @@ class LLM:
         # Agent cleanup closes SDK connection pools after every run. Reopen
         # lazily on the next turn, keeping the conversation and token budget.
         if getattr(self, '_backend_closed', False):
-            cfg = Config.get()
+            cfg = self._cfg or Config.get()
+            self._settings = cfg.llm
             self._backend = self._build_backend(cfg)
             self._pool = self._build_pool(cfg)
             self._provider, self._model = cfg.llm.provider, cfg.llm.model
@@ -1371,10 +1397,7 @@ class LLM:
                 # rotate to — fail fast with a clear message.
                 if cred and self._pool:
                     await self._pool.mark_exhausted(cred, cooldown_s=3600.0)
-                    logger.warning(
-                        f"[LLM] Auth failed for credential (...{cred.api_key[-6:] if len(cred.api_key) > 6 else '***'}). "
-                        f"Rotating to next credential."
-                    )
+                    logger.warning('[LLM] Authentication failed. Rotating to next credential.')
                 else:
                     logger.error(f"[LLM] Auth failed and no credential pool to rotate: {e}")
                     raise

@@ -17,7 +17,12 @@ import os
 import threading
 from enum import Enum
 from pathlib import Path
-from typing import Optional, get_args
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import copy
+from typing import Literal, Optional, get_args
+
+ThinkingLevel = Literal["default", "low", "medium", "high"]
 
 try:
     import tomllib
@@ -79,6 +84,10 @@ class LLMRateLimitConfig(BaseModel):
 class LLMConfig(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
+    profile_id:     Optional[str]  = None
+    thinking_level: ThinkingLevel  = "default"
+    thinking_support: Optional[bool] = None
+    context_limit:  Optional[int]  = Field(default=None, gt=0)
     provider:       str            = "mock"
     model:          str            = "gpt-4o"
     base_url:       Optional[str]  = None
@@ -95,6 +104,23 @@ class LLMConfig(BaseModel):
     streaming:      LLMStreamingConfig = Field(default_factory=LLMStreamingConfig)
     fallback:       LLMFallbackConfig  = Field(default_factory=LLMFallbackConfig)
     rate_limit:     LLMRateLimitConfig = Field(default_factory=LLMRateLimitConfig)
+
+    def clear_profile(self) -> None:
+        self.profile_id = None
+        self.thinking_level = 'default'
+        self.thinking_support = None
+        self.context_limit = None
+
+    def check_thinking(self) -> None:
+        if self.thinking_level not in get_args(ThinkingLevel):
+            raise ValueError('Thinking level must be default, low, medium or high.')
+        if self.thinking_level == 'default':
+            return
+        supported = self.thinking_support
+        if supported is None:
+            supported = self.provider == 'openai' and self.model.startswith(('o1', 'o3', 'o4', 'gpt-5'))
+        if not supported or self.provider not in ('openai', 'openai-compat', 'universal'):
+            raise ValueError('Thinking level unsupported or unknown for this model; use default.')
 
 
 class BrowserConfig(BaseModel):
@@ -410,6 +436,18 @@ class Config:
     """
 
     _instance: Optional["Config"] = None
+    _task: ContextVar[Optional["Config"]] = ContextVar('task_config', default=None)
+
+    @contextmanager
+    def for_task(self, *, profile_id=None, model=None, thinking_level=None):
+        scoped = copy(self)
+        scoped._data = self.llm_candidate(profile_id=profile_id, model=model,
+                                          thinking_level=thinking_level)
+        token = self._task.set(scoped)
+        try:
+            yield scoped
+        finally:
+            self._task.reset(token)
     # v4.3.0: RLock — Config.get() is re-entrant now (loading can lazily
     # import modules whose import-time code calls Config.get() again; a
     # plain Lock deadlocked the whole process — found live).
@@ -427,6 +465,8 @@ class Config:
         # FIX: Thread-safety gap — the original checked _instance outside the lock
         # which could lead to a race condition where two threads both see None.
         # Double-checked locking pattern fixes this.
+        if scoped := cls._task.get():
+            return scoped
         if cls._instance is not None:
             return cls._instance
         with cls._lock:
@@ -455,25 +495,41 @@ class Config:
         _HOME.mkdir(parents=True, exist_ok=True)
         return _HOME / "config.yaml"
 
-    def llm_candidate(self, *, provider=None, model=None, base_url=None, api_key=None) -> AppConfig:
+    def llm_candidate(self, *, provider=None, model=None, base_url=None, api_key=None,
+                      profile_id=None, thinking_level=None) -> AppConfig:
         """Stage a switch without carrying connection settings across providers."""
         candidate = self._data.model_copy(deep=True)
         llm = candidate.llm
-        if provider and provider.strip().lower() != llm.provider:
+        if profile_id:
+            from app.providers import get_providers
+            if not get_providers().provider_overlay(profile_id, candidate):
+                raise ValueError(f'Unknown or disabled provider profile: {profile_id}')
+        if provider and (provider.strip().lower() != llm.provider or llm.profile_id):
+            llm.clear_profile()
             llm.provider = provider.strip().lower()
             llm.base_url = None
             llm.api_key = self._vendor_key(llm.provider, None)
             llm.extra_headers = {}
             llm.extra_api_keys = []
         if base_url is not None and base_url.strip() != llm.base_url:
+            llm.clear_profile()
             llm.base_url = base_url.strip() or None
             llm.api_key = None
             llm.extra_headers = {}
             llm.extra_api_keys = []
         if api_key is not None:
+            if llm.profile_id:
+                llm.clear_profile()
+                llm.extra_api_keys = []
+                llm.extra_headers = {}
             llm.api_key = api_key.strip() or None
         if model is not None:
             llm.model = model.strip()
+            if not llm.model:
+                raise ValueError('Model must not be empty.')
+        if thinking_level is not None:
+            llm.thinking_level = thinking_level
+        llm.check_thinking()
         return candidate
 
     def save_llm(self, persist: bool = True, *, candidate: Optional[LLMConfig] = None) -> Optional[Path]:
@@ -492,11 +548,15 @@ class Config:
                 "provider": llm.provider,
                 "model": llm.model,
                 "base_url": llm.base_url,
-                # Never copy a key supplied by Android Keystore into YAML.
-                "api_key": None if os.getenv('SHSCODE_MOBILE_PROVIDER') and
-                    llm.api_key == os.getenv('LLM_API_KEY') else llm.api_key,
-                "extra_headers": llm.extra_headers,
-                "extra_api_keys": llm.extra_api_keys,
+                'profile_id': llm.profile_id,
+                'thinking_level': llm.thinking_level,
+                'thinking_support': llm.thinking_support,
+                'context_limit': llm.context_limit,
+                # Never copy registry or Android Keystore material into YAML.
+                'api_key': None if llm.profile_id or (os.getenv('SHSCODE_MOBILE_PROVIDER') and
+                    llm.api_key == os.getenv('LLM_API_KEY')) else llm.api_key,
+                'extra_headers': {} if llm.profile_id else llm.extra_headers,
+                'extra_api_keys': [] if llm.profile_id else llm.extra_api_keys,
                 "max_tokens": llm.max_tokens,
                 "temperature": llm.temperature,
                 "timeout": llm.timeout,
@@ -609,9 +669,19 @@ class Config:
 
         cfg.env = app_env
 
+        if cfg.llm.profile_id and not env.getenv('MOBILE_PROVIDER'):
+            from app.providers import get_providers
+            model = raw['llm'].get('model')
+            level = cfg.llm.thinking_level
+            if not get_providers().provider_overlay(cfg.llm.profile_id, cfg):
+                raise ConfigError('Selected provider profile is missing or disabled.')
+            cfg.llm.model = model or cfg.llm.model
+            cfg.llm.thinking_level = level
+
         # Select the endpoint before resolving provider-specific settings.
         endpoint = os.getenv('LLM_BASE_URL')
         if endpoint and endpoint != cfg.llm.base_url:
+            cfg.llm.clear_profile()
             cfg.llm.base_url = endpoint
             cfg.llm.api_key = None
             cfg.llm.extra_api_keys = []
@@ -619,8 +689,9 @@ class Config:
         if cfg.llm.provider in ('mock', '') and 'provider' not in raw.get('llm', {}):
             cfg.llm.provider = ('universal' if cfg.llm.base_url else self._detect_provider()) or 'mock'
         cfg.llm.provider = cfg.llm.provider.strip().lower()
-        vendor_key = self._vendor_key(cfg.llm.provider, cfg.llm.base_url)
-        cfg.llm.api_key = os.getenv('LLM_API_KEY') or vendor_key or cfg.llm.api_key
+        if not cfg.llm.profile_id:
+            vendor_key = self._vendor_key(cfg.llm.provider, cfg.llm.base_url)
+            cfg.llm.api_key = os.getenv('LLM_API_KEY') or vendor_key or cfg.llm.api_key
 
         # Model override: CLI flag wins; standard LLM_MODEL env var also
         # honored so env-var-only setups (NIM/vLLM/Together via ~/.shscode/.env)
@@ -632,6 +703,7 @@ class Config:
         # A selected mobile account is one unit: project .env/config files
         # must not redirect its credentials to a different endpoint.
         if mobile := env.getenv('MOBILE_PROVIDER'):
+            cfg.llm.clear_profile()
             cfg.llm.provider = mobile
             cfg.workspace_dir = str(env.workspace_dir())
             cfg.llm.base_url = os.environ.get('SHSCODE_MOBILE_URL') or None
@@ -665,6 +737,7 @@ class Config:
         # environment; silently replacing a user-supplied value is the bug
         # class this release fixes.
         if app_env == AppEnv.TEST:
+            cfg.llm.clear_profile()
             cfg.llm.provider = "mock"
             if cfg.max_steps == 30 and not self._max_steps_file:
                 cfg.max_steps = 5

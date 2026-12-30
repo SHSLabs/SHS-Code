@@ -34,7 +34,7 @@ class Credential:
     def mark_exhausted(self, cooldown_s: float = 60.0) -> None:
         self.exhausted_until = time.monotonic() + cooldown_s
         self.fail_count += 1
-        logger.warning(f"[CredentialPool] Key ...{self.api_key[-6:]} exhausted, cooling {cooldown_s:.0f}s")
+        logger.warning(f"[CredentialPool] Credential exhausted, cooling {cooldown_s:.0f}s")
 
     def mark_success(self) -> None:
         self.use_count += 1

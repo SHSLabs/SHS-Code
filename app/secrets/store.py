@@ -44,7 +44,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from app.logger import logger
+import logging
+
+logger = logging.getLogger('shscode')
 from app.secrets.models import SecretEntry, SecretSource, SecretStr
 from app import env
 
@@ -222,7 +224,8 @@ class FileSecretsStore(SecretsStore):
         SecretsStoreError: If the base directory cannot be created or accessed.
     """
 
-    def __init__(self, base_dir: str = "") -> None:
+    def __init__(self, base_dir: str = "", *, cipher=None) -> None:
+        self._cipher = cipher
         if not base_dir:
             base_dir = os.path.join(
                 str(env.home_dir()),
@@ -417,22 +420,20 @@ class FileSecretsStore(SecretsStore):
 
     # ── Encryption helpers ───────────────────────────────────────────────────
 
-    @staticmethod
-    def _encrypt_value(plaintext: str, name: str) -> str:
+    def _encrypt_value(self, plaintext: str, name: str) -> str:
         """Encrypt a plaintext value using the default Fernet cipher."""
         try:
             from app.security.cipher import get_default_cipher
-            cipher = get_default_cipher()
+            cipher = self._cipher or get_default_cipher()
             return cipher.encrypt(plaintext)
         except Exception as exc:
             raise SecretEncryptionError(name, str(exc))
 
-    @staticmethod
-    def _decrypt_value(token: str, name: str) -> SecretStr:
+    def _decrypt_value(self, token: str, name: str) -> SecretStr:
         """Decrypt a Fernet token and return a SecretStr."""
         try:
             from app.security.cipher import get_default_cipher
-            cipher = get_default_cipher()
+            cipher = self._cipher or get_default_cipher()
             plaintext = cipher.decrypt(token)
             return SecretStr(plaintext)
         except Exception as exc:

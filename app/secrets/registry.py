@@ -43,7 +43,9 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
-from app.logger import logger
+import logging
+
+logger = logging.getLogger('shscode')
 from app.secrets.models import SecretEntry, SecretSource, SecretStr
 from app.secrets.store import (
     SecretNotFoundError,
