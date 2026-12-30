@@ -1,107 +1,189 @@
-Modified MIT License
+Open Reciprocity License (ORL)
+Version 1.0
 
-Copyright (c) 2025-2026 SHS Lab (Sazzad Hussain Shobuj)
+1. DEFINITIONS
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+   (a) "License" means the terms and conditions for use, reproduction,
+       modification, network deployment, and distribution defined by this
+       document.
 
-1. FREE AND PERSONAL USE
+   (b) "Licensor" means the copyright owner or entity authorized by the
+       copyright owner that is granting this License.
 
-   The Software may be freely used, modified, and distributed for personal,
-   educational, internal, non-commercial, and open-source purposes without
-   any requirement to provide attribution, credit, or acknowledgment to the
-   original creator. This includes but is not limited to:
-   - Personal projects, experimentation, and learning
-   - Internal use within organizations for non-revenue-generating purposes
-   - Open-source projects released under any OSI-approved license
-   - Academic and research use
-   - Contributing modifications back to this project
+   (c) "You" (or "Your") means an individual or Legal Entity exercising
+       permissions granted by this License.
 
-   No credit, attribution, or notice is required in these cases.
+   (d) "Work" means the work of authorship, whether in Source or Object form,
+       made available under this License, as indicated by a copyright notice
+       included in or attached to the work.
 
-2. COMMERCIAL AND PRODUCTIZED USE
+   (e) "Derivative Work" means any work, whether in Source or Object form,
+       that is based on (or derived from) the Work and for which the editorial
+       revisions, annotations, elaborations, or other modifications represent,
+       as a whole, an original work of authorship. For the purposes of this
+       License, Derivative Works shall not include independent works that
+       merely link to, interface with, or are aggregated alongside the Work as
+       separate software components without combining into a single unified
+       program.
 
-   If the Software, whether in original or modified form, is incorporated
-   into a commercial product, sold as a service, offered as a SaaS
-   (Software-as-a-Service) platform, or otherwise used for direct or
-   indirect commercial revenue generation, the following conditions apply:
+   (f) "Corresponding Source" means the preferred human-readable form of the
+       Work or a Derivative Work for making modifications, including all
+       source code, interface definition files, scripts, configuration files,
+       and build instructions necessary to compile, install, and run it,
+       excluding standard system libraries commonly distributed with major
+       components of the operating system.
 
-   (a) Clear and prominent credit must be given to the original creator in
-       at least ONE of the following locations:
-       - The product's "About" page, credits section, or documentation
-       - The product's README or equivalent documentation
-       - A visible acknowledgment within the product's user interface
-       - The product's website or landing page
+   (g) "Network Interaction" means providing access to the functionality of a
+       modified version of the Work or a Derivative Work to remote users over
+       a computer network (including via a web application, API, or hosted
+       service).
 
-       Such credit must read as follows:
-       "This product is built upon SHS Code, created by SHS Lab
-       (Sazzad Hussain Shobuj)."
+2. GRANT OF COPYRIGHT LICENSE
 
-   (b) A link to the repository (https://github.com/shslab-org/SHS-Code)
-       must be included alongside the credit where feasible.
+   Subject to the terms and conditions of this License, each Contributor
+   hereby grants to You a perpetual, worldwide, non-exclusive, no-charge,
+   royalty-free, irrevocable copyright license to reproduce, prepare
+   Derivative Works of, publicly display, publicly perform, sublicense, and
+   distribute the Work and such Derivative Works in Source or Object form.
 
-   (c) Modifications must be clearly noted. If the Software has been
-       substantially modified, this fact must be disclosed.
+3. GRANT OF PATENT LICENSE & PATENT RETALIATION
 
-   For the purposes of this section, "commercial use" includes but is not
-   limited to: selling the Software or derivative works, offering the Software
-   as a paid service, embedding the Software in a commercial product that is
-   sold or licensed, using the Software as a core component of a revenue-
-   generating SaaS platform, or using the Software to provide paid consulting,
-   development, or automation services where the Software is a deliverable.
+   (a) Patent Grant: Subject to the terms and conditions of this License, each
+       Contributor hereby grants to You a perpetual, worldwide, non-exclusive,
+       no-charge, royalty-free, irrevocable (except as stated in this section)
+       patent license to make, have made, use, offer to sell, sell, import,
+       and otherwise transfer the Work, where such license applies only to
+       those patent claims licensable by such Contributor that are necessarily
+       infringed by their Contribution(s) alone or by combination of their
+       Contribution(s) with the Work to which such Contribution(s) were
+       submitted.
 
-3. ENDORSEMENT AND NAME USE RESTRICTION
+   (b) Patent Retaliation: If You institute patent litigation against any
+       entity (including a cross-claim or counterclaim in a lawsuit) alleging
+       that the Work or a Contribution incorporated within the Work
+       constitutes direct or contributory patent infringement, then any patent
+       licenses granted to You under this License for that Work shall
+       terminate as of the date such litigation is filed.
 
-   Without the prior written, explicit permission of the copyright holder
-   ("SHS Lab" / Sazzad Hussain Shobuj), the following is strictly prohibited:
+4. CONDITIONS OF DISTRIBUTION AND RECIPROCITY
 
-   (a) Using the names "SHS Code", "SHSCode", "SHS Lab", "SHS Shobuj",
-       or any confusingly similar name, logo,
-       trademark, or branding to market, advertise, endorse, or promote any
-       derivative product, service, or commercial offering.
+   You may reproduce, distribute, or deploy copies of the Work or Derivative
+   Works thereof in any medium, with or without modifications, provided that
+   You meet all of the following conditions:
 
-   (b) Representing or implying that the original creator endorses, sponsors,
-       approves of, or is affiliated with any derivative work.
+   (a) Preserve Notices and License:
+       You must give any other recipients of the Work or Derivative Works a
+       complete copy of this License, and You must retain all copyright,
+       patent, trademark, and attribution notices from the Source form of the
+       Work (excluding notices that do not pertain to any part of the
+       Derivative Works).
 
-   (c) Registering any of the aforementioned names as trademarks, service
-       marks, or trade names without explicit written consent.
+   (b) Document Modifications:
+       If You modify any files, You must cause the modified files to carry
+       prominent notices stating that You changed the files and the date of
+       any significant change.
 
-   This restriction applies to all uses, whether commercial or non-commercial.
+   (c) Copyleft Reciprocity (Distribution):
+       If You distribute a Derivative Work in Source or Object form, You must
+       license the entire Derivative Work under this same License (ORL-1.0)
+       and make its complete Corresponding Source freely available to all
+       recipients under this License without charging a fee beyond reasonable
+       physical distribution costs.
 
-4. NO LIABILITY
+   (d) Network Reciprocity (Hosted Services and APIs):
+       If You modify the Work and make its functionality available to remote
+       users through Network Interaction, You must prominently offer all users
+       interacting with it remotely an opportunity to receive the complete
+       Corresponding Source of Your modified version free of charge from a
+       publicly accessible network server under this License.
+       (Clarification: Private local use or internal modification without
+       external distribution or remote user Network Interaction does not
+       trigger any obligation to publish Your modifications.)
 
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-   IN NO EVENT SHALL THE AUTHORS, COPYRIGHT HOLDERS, OR CONTRIBUTORS BE LIABLE
-   FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF
-   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
-   THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+   (e) Clear Attribution for Public Releases:
+       If the Work includes a "NOTICE" text file as part of its distribution,
+       then any Derivative Works that You distribute or expose via Network
+       Interaction must include a readable copy of the attribution notices
+       contained within such NOTICE file in at least one of the following
+       places: within a NOTICE file distributed as part of the Derivative
+       Work, within the source form or documentation, or within a display or
+       credits section generated by the Derivative Work.
 
-   The user assumes all risks associated with the use of the Software. The
-   original creator makes no guarantees regarding the Software's performance,
-   reliability, accuracy, or suitability for any particular purpose. Use of
-   the Software for mission-critical, production, or high-stakes applications
-   is done entirely at the user's own risk.
+5. NO FURTHER RESTRICTIONS
 
-5. GENERAL PROVISIONS
+   You may not impose any further legal or technical restrictions (including
+   digital rights management or anti-circumvention locks) on the exercise of
+   the rights granted or affirmed under this License by downstream recipients.
 
-   (a) This license applies to all copies of the Software and all derivative
-       works thereof.
+6. TRADEMARKS AND NO ENDORSEMENT
 
-   (b) If any provision of this license is held to be invalid or
+   This License does not grant permission to use the trade names, trademarks,
+   service marks, or product names of the Licensor, except as required for
+   reasonable and customary use in describing the origin of the Work and
+   reproducing the content of the NOTICE file. You may not imply endorsement
+   or sponsorship by the Licensor without explicit written permission.
+
+7. TERMINATION AND FAIR CURE PERIOD
+
+   (a) Automatic Termination: Any failure by You to comply with the terms of
+       this License automatically terminates Your rights under this License.
+       However, licenses of downstream parties who have received copies or
+       rights from You under this License will not be terminated so long as
+       such parties remain in full compliance.
+
+   (b) 30-Day Cure Period: If You cease all violation of this License within
+       thirty (30) days after receiving written notice of non-compliance from
+       a copyright holder (for a first-time violation), Your rights under this
+       License are permanently reinstated automatically.
+
+8. DISCLAIMER OF WARRANTY
+
+   UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING, LICENSOR
+   PROVIDES THE WORK (AND EACH CONTRIBUTOR PROVIDES ITS CONTRIBUTIONS) ON AN
+   "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EITHER
+   EXPRESS OR IMPLIED, INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR
+   CONDITIONS OF TITLE, NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A
+   PARTICULAR PURPOSE. YOU ARE SOLELY RESPONSIBLE FOR DETERMINING THE
+   APPROPRIATENESS OF USING OR REDISTRIBUTING THE WORK AND ASSUME ANY RISKS
+   ASSOCIATED WITH YOUR EXERCISE OF PERMISSIONS UNDER THIS LICENSE.
+
+9. LIMITATION OF LIABILITY
+
+   IN NO EVENT AND UNDER NO LEGAL THEORY, WHETHER IN TORT (INCLUDING
+   NEGLIGENCE), CONTRACT, OR OTHERWISE, UNLESS REQUIRED BY APPLICABLE LAW,
+   SHALL ANY CONTRIBUTOR BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY DIRECT,
+   INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES OF ANY CHARACTER
+   ARISING AS A RESULT OF THIS LICENSE OR OUT OF THE USE OR INABILITY TO USE
+   THE WORK.
+
+10. GENERAL PROVISIONS
+
+   (a) Severability: If any provision of this License is held invalid or
        unenforceable, the remaining provisions shall continue in full force
        and effect.
+   (b) Future Versions: A copyright holder may release future versions of a
+       Work under a different license, but any version already distributed
+       under ORL-1.0 remains perpetually available under ORL-1.0.
 
-   (c) This license represents the complete agreement between the parties
-       regarding the Software and supersedes any prior agreements or
-       understandings.
+---
 
-   (d) The copyright holder reserves the right to update or modify this
-       license for future versions of the Software. However, distributions
-       made under a specific version of this license shall remain governed
-       by that version.
+APPENDIX: HOW TO APPLY THE OPEN RECIPROCITY LICENSE TO YOUR WORK
+
+To apply ORL-1.0 to your project, include a full copy of this License in a
+file named LICENSE, optionally add a NOTICE file for attribution, and attach
+the following boilerplate header to your source files (replacing bracketed
+fields with your own identifying information):
+
+   Copyright [yyyy] [Name of Copyright Owner]
+
+   Licensed under the Open Reciprocity License, Version 1.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at:
+
+       [URL where the License text is hosted]
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.

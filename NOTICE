@@ -1,0 +1,32 @@
+SHS Code
+Copyright (c) 2026-2027 SHS Lab
+
+This product includes software originally created and developed by
+SHS Lab (https://github.com/shslabs/shs-code).
+
+------------------------------------------------------------------------
+ATTRIBUTION REQUIREMENT
+------------------------------------------------------------------------
+Under Section 4(e) of the Open Reciprocity License (ORL), Version 1.0
+(Draft), any Derivative Work distributed or exposed via Network
+Interaction must retain this NOTICE file or include a clear, readable
+copy of the attribution below in its documentation, README, "About"
+page, or user-facing credits section:
+
+    "Built upon SHS Code, created by SHS Lab
+    (https://github.com/shslabs/shs-code)."
+
+------------------------------------------------------------------------
+TRADEMARKS & BRANDING
+------------------------------------------------------------------------
+The names "SHS Code", "SHSCode", "SHS Lab", "SHSLab", and "SHSLabs"
+are identifiers of the original creator. Retaining this notice does not
+grant permission to use these names for marketing, branding, or
+implying endorsement of any derivative product or service.
+
+------------------------------------------------------------------------
+THIRD-PARTY COMPONENTS
+------------------------------------------------------------------------
+Any third-party open-source libraries or components included alongside
+this Software remain governed by their respective original licenses
+and copyright notices.
