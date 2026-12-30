@@ -1,14 +1,14 @@
 # SHS-Code Transformation Checklist
 
-## Slice 9 — current assessment (2026-12-31)
+## Slice 10 — current assessment (2026-12-31)
 
-**15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** Only the 15 rows below count. A working subfeature does not make a whole platform complete. `PARTIAL` includes both tested behavior and a named gap; the zero for `UNVERIFIED` does **not** mean that all integrations were exercised. See the Slice 9 and 8 checks below for current GUI evidence and [the Slice 7 report](TRANSFORM-REPORT.md) for the earlier build and verification scope.
+**15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** Only the 15 rows below count. Slice 10 adds **19 parametrized local Responses API regression cases** and a local benchmark harness; those verification assets do not change a platform requirement to `WORKS` without live-provider or cross-platform evidence. A working subfeature does not make a whole platform complete. `PARTIAL` includes both tested behavior and a named gap; the zero for `UNVERIFIED` does **not** mean that all integrations were exercised. See the Slice 10 and Slice 9 checks below and [the Slice 7 report](TRANSFORM-REPORT.md) for the earlier build and verification scope.
 
 | # | Status | Requirement and current evidence | Remaining boundary |
 |---|---|---|---|
 | 1 | WORKS | Preservation: existing SHS-Code identity, entry points, agent loop, journal and server remain in place. See `tests/test_entry_points.py`, `tests/test_v440_identity.py` and the host regression run. | Local preservation evidence, not certification of external services. |
 | 2 | PARTIAL | Agent GUI: persistent WebSocket PTY and streaming planning, review and debug view (`tests/test_gui_slice9.py`), explorer, editor, Git, agent context, skills/MCP and approvals (`tests/test_gui_slice8.py`, `tests/test_gui_slice5.py`). | Linux PTY tested, no Windows PTY or reconnect persistence. Stage results, not token deltas. Live vendor runs and interactive pipeline approvals remain unverified. |
-| 3 | PARTIAL | Provider registry, masked credentials, models, thinking and token settings, GUI edits/switches and CLI task overrides (`tests/test_provider_management.py`, `tests/test_chat_regressions.py`). | No live vendor matrix or GUI per-turn profile override; configured limits are not measured usage. |
+| 3 | PARTIAL | Provider registry, masked credentials, models, thinking and token settings, GUI edits/switches, CLI task overrides, and native Responses/Chat endpoint handling (`tests/test_provider_management.py`, `tests/test_chat_regressions.py`, `tests/test_responses_slice10.py`). | No live vendor matrix or GUI per-turn profile override; configured limits are not measured usage, and arbitrary compatible providers may not implement Responses. |
 | 4 | PARTIAL | Project selection, journal-linked tasks, artifact previews, visual task prompts, text file creation, conflict-checked editing and project terminal launch (`tests/test_gui_slice5.py`, `tests/test_gui_slice8.py`). | A content revision detects stale edits; it is not versioned artifact storage. No multi-user sharing or verified research-product parity. |
 | 5 | PARTIAL | Browser actions and screenshot events, GUI viewport and Android event forwarding; real Chromium input and screenshot tested (`tests/test_visual_browser_activity.py`). | Snapshot events, not continuous video; no all-platform live visual run. |
 | 6 | PARTIAL | Activity-driven avatar with local SVG fallback and reduced-motion support (`app/server/static/gui.html`). | Offline fallback tested; remote portrait provenance, availability and a dedicated off switch are not established. |
@@ -17,10 +17,16 @@
 | 9 | PARTIAL | Linux desktop host serves the GUI on loopback; macOS and Windows companion sources and build targets remain. | Browser-hosted GUI, not a verified embedded WebView. No Windows or macOS runtime proof. |
 | 10 | PARTIAL | Browser tests cover message actions, stop, progress, file filtering, right-click and keyboard file actions, panel/save shortcuts, text drag/drop, attachment review/removal and 390 px layout. | No full screen-reader, touch, OS shortcut or cross-browser matrix. Drag/drop attaches text to chat; it does not move files. |
 | 11 | WORKS | Independent CLI: provider/task overrides, `/thinking`, `/workspace`, `/visual`, `/permissions` and 60 command/alias dispatch paths through the host bridge. | Status/help paths do not prove all external or destructive operations. |
-| 12 | PARTIAL | Browser fallback now uses one driver. Workspace overview reuses verified artifact paths per request and stops scanning when possible. | Local measurements only; no latency, battery or memory budget across platforms. |
+| 12 | PARTIAL | Browser fallback now uses one driver. Workspace overview reuses verified artifact paths per request and stops scanning when possible. Slice 10 adds pooled HTTP sessions, warm context estimates, bounded read-only tool fan-out and safer compaction boundaries (`scripts/slice10_bench.py`). | Local measurements only; no recorded universal speedup, latency, battery or memory budget across platforms. |
 | 13 | PARTIAL | Linux PyInstaller and Android debug packaging have local build paths and verification checks. | Not a signed production release or a four-platform installer set. |
 | 14 | PARTIAL | Repository research, architecture plan and local comparison evidence are preserved below. | No new authoritative product research; inspiration is not parity. |
-| 15 | PARTIAL | Local CLI/provider, browser, server, permission, workspace and Git integration checks. Packaging and bridge evidence is from Slice 7. | No combined live-vendor, Obscura and native-device end-to-end acceptance run. |
+| 15 | PARTIAL | Local CLI/provider, Responses protocol, browser, server, permission, workspace and Git integration checks. Packaging and bridge evidence is from Slice 7. | No combined live-vendor, Obscura and native-device end-to-end acceptance run; Slice 10 has no cross-platform performance certification. |
+
+### Slice 10 — verified implementation checks (subchecks, not additional requirements)
+
+- [x] **Responses protocol fixtures.** `tests/test_responses_slice10.py` defines 19 parametrized local cases for native tool round trips, reasoning continuity, streamed text and function calls, endpoint detection/reuse, request-error classification, incomplete payloads and explicit Chat behavior. These use an in-process fixture server, not a live vendor.
+- [x] **Local benchmark harness.** `scripts/slice10_bench.py` measures local medians for warm context estimates, compaction trimming, tool dispatch, first streamed text, complete replies and connection reuse. It reports measurements rather than promising a fixed speedup.
+- [ ] **Provider and platform acceptance.** Live vendor behavior, cross-provider quotas and authentication, cross-platform latency/memory/battery budgets, and native-device end-to-end behavior remain outside this slice.
 
 ### Slice 9 — verified GUI workflows (subchecks, not additional requirements)
 

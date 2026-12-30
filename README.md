@@ -172,6 +172,21 @@ Most chat assistants *answer*. SHS-Code **executes**.
 
 ---
 
+# ✨ Transformation Slice 10 — Native Responses API & Speed
+
+Slice 10 improves the provider boundary and common agent-loop hot paths without changing the public Chat-shaped agent contract.
+
+- **Native Responses API:** OpenAI and universal clients can use `/responses` with reasoning models, encrypted reasoning continuity, function calls, and streamed output events.
+- **Automatic endpoint selection:** compatible clients can detect Responses versus Chat Completions endpoints, reuse the selected mode, and avoid probing again for ordinary request errors. Explicit `/responses` and `/chat/completions` endpoints remain supported.
+- **Strict response handling:** incomplete responses, malformed streams, duplicate function calls, invalid arguments, and empty outputs fail closed instead of being presented as successful work.
+- **Tool execution speed:** consecutive read-only tool calls can fan out through the existing bounded DAG dispatcher; mutating, dependent, interactive, and Plan-mode calls remain ordered.
+- **Connection reuse:** the universal HTTP client keeps a connection pool across requests and alternating credentials, reducing repeated connection setup.
+- **Context and editing hot paths:** warm token estimates, safer compaction boundaries, and simpler in-memory cleanup reduce repeated work while preserving tool-call blocks.
+
+The feature is covered by local protocol fixtures and a local benchmark script. It does **not** claim that every provider implements the Responses API, that a live vendor matrix passed, or that cross-platform latency budgets have been met. See [`NEW-FEATURES.md`](NEW-FEATURES.md) for the detailed feature and limitation boundary.
+
+---
+
 # 🏛️ Architecture
 
 ```mermaid
