@@ -134,6 +134,77 @@ def test_rejected_override_keeps_draft(page, profiles):
     expect(page.locator('.assistant .body')).to_have_text(profiles)
 
 
+def test_chat_find_edit_delete_and_protect_draft(page, profiles):
+    from playwright.sync_api import expect
+
+    page.keyboard.press('Control+/')
+    page.fill('#chat-input', 'look for needle')
+    button(page, 'Send').click()
+    reply = page.locator('.assistant')
+    expect(reply.locator('.body')).to_have_text(profiles)
+    page.fill('#chat-input', 'unfinished draft')
+    page.once('dialog', lambda dialog: dialog.dismiss())
+    button(page, 'Regenerate').click()
+    expect(page.locator('#chat-input')).to_have_value('unfinished draft')
+    page.keyboard.press('Control+f')
+    query = page.get_by_role('searchbox', name='Find in chat')
+    expect(query).to_be_focused()
+    query.fill('NEEDLE')
+    count = page.locator('#chat-count')
+    expect(count).to_have_text('1 of 1')
+    expect(page.locator('.search-hit .body')).to_have_text('look for needle')
+    button(page, 'Edit').click()
+    page.get_by_label('Edit prompt').fill(profiles)
+    button(page, 'Save').click()
+    expect(count).to_have_text('No matches')
+    query.fill(profiles)
+    expect(count).to_have_text('1 of 2')
+    query.press('Enter')
+    expect(page.locator('.assistant.search-hit')).to_have_count(1)
+    query.press('Shift+Enter')
+    expect(count).to_have_text('1 of 2')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.locator('.user').get_by_text('Delete', exact=True).click()
+    expect(count).to_have_text('1 of 1')
+    expect(button(page, 'Regenerate')).to_have_count(0)
+    query.press('Escape')
+    expect(page.locator('#chat-input')).to_be_focused()
+    expect(page.locator('#chat-input')).to_have_value('unfinished draft')
+    expect(page.locator('.search-hit')).to_have_count(0)
+
+
+def test_character_follows_approval_parallel_work_and_stop(page):
+    from playwright.sync_api import expect
+
+    page.keyboard.press('Control+/')
+    expect(page.locator('#ws-label')).to_have_text('WebSocket connected')
+    page.select_option('#agent-mode', 'plan')
+    page.fill('#chat-input', 'Hi REVIEW')
+    button(page, 'Send').click()
+    state = page.locator('#character-state')
+    expect(state).to_have_text('Waiting')
+    expect(page.locator('#character-cue')).to_have_text('?')
+    button(page, 'Deny').click()
+    expect(state).to_have_text('Complete')
+    page.fill('#chat-input', 'Hi SLOW')
+    button(page, 'Send').click()
+    expect(state).to_have_text('Thinking')
+    page.evaluate('''() => {
+      handleEvent({type:'tool_start',tool:'read'});
+      handleEvent({type:'tool_start',tool:'search'});
+      handleEvent({type:'tool_end',tool:'search',success:true});
+    }''')
+    expect(state).to_have_text('Working')
+    expect(page.locator('#character-detail')).to_have_text('read')
+    page.evaluate("handleEvent({type:'tool_end',tool:'read',success:true})")
+    expect(state).to_have_text('Thinking')
+    page.evaluate("handleEvent({type:'llm_delta',text:'draft'})")
+    expect(state).to_have_text('Responding')
+    button(page, 'Stop').click()
+    expect(state).to_have_text('Partial')
+    expect(page.locator('#character-detail')).to_have_text('Run cancelled')
+
+
 def test_distinct_activity_animations_and_reduced_motion(page):
     from playwright.sync_api import expect
 
@@ -150,9 +221,25 @@ def test_distinct_activity_animations_and_reduced_motion(page):
 
 
 @pytest.mark.parametrize('action', ['Deny', 'Allow once', 'Stop pipeline'])
-def test_interactive_pipeline(page, action):
+def test_interactive_pipeline(page, action, monkeypatch):
     from playwright.sync_api import expect
 
+    from app.llm.llm import LLM
+    from app.schema import Message
+
+    reply = LLM.ask_tool
+
+    async def engineer(self, messages, **kwargs):
+        response = await reply(self, messages, **kwargs)
+        if response.tool_calls:
+            return response
+        return Message.assistant(
+            f'Permission review complete: the requested working directory check was {response.content}. '
+            'The result reflects the tool response for this pipeline, not the separate Agent conversation. '
+            'No workspace files were created or modified by the directory check.'
+        )
+
+    monkeypatch.setattr(LLM, 'ask_tool', engineer)
     button(page, 'Multi-agent · Team103').click()
     for role in ('product_manager', 'architect', 'qa'):
         page.uncheck(f'#pipeline-roles [value="{role}"]')

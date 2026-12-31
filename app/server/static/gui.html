@@ -159,6 +159,9 @@ tr.clickable { cursor: pointer; }
 .msg:focus-visible { outline:2px solid var(--accent); }
 #chat-col { flex: 1.6; display: flex; flex-direction: column; background: var(--bg2);
   border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+#chat-find { padding:8px 12px; border-bottom:1px solid var(--border); gap:6px; }
+#chat-query { flex:1; min-width:90px; }
+.msg.search-hit { outline:2px solid var(--yellow); outline-offset:2px; }
 #chat-msgs { flex: 1; overflow-y: auto; padding: 18px; display: flex;
   flex-direction: column; gap: 14px; }
 .msg { max-width: 88%; border-radius: 10px; padding: 10px 14px; line-height: 1.5;
@@ -170,7 +173,9 @@ tr.clickable { cursor: pointer; }
   text-transform: uppercase; margin-bottom: 4px; opacity: .7; }
 #chat-input-bar { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
 #chat-input { flex: 1; }
-#activity-col { flex: 1; display: flex; flex-direction: column; gap: 14px; min-width: 320px; }
+#activity-col { flex:1; display:flex; flex-direction:column; gap:14px; min-width:320px; overflow-y:auto; }
+#activity-col > * { flex-shrink:0; }
+#activity-col > #activity-log { flex:1 0 140px; display:flex; flex-direction:column; min-height:140px; }
 #activity-feed {
   flex: 1; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
   overflow-y: auto; padding: 12px; font-family: var(--mono); font-size: 11.5px;
@@ -184,9 +189,19 @@ tr.clickable { cursor: pointer; }
 /* ── Live visual activity ── */
 #character-card[hidden] { display:none; }
 #character-card { display: flex; align-items: center; gap: 12px; min-height: 92px; }
+#character-portrait { position:relative; flex:none; line-height:0; }
+#character-cue { position:absolute; bottom:-4px; right:-4px; width:24px; height:24px; display:grid;
+  place-items:center; background:var(--bg); border:2px solid var(--bg2); border-radius:50%;
+  font:bold 14px var(--mono); color:var(--green); }
+.character-error #character-cue, .character-offline #character-cue { color:var(--red); }
+:is(.character-thinking,.character-tool-running,.character-partial,.character-waiting-for-permission) #character-cue { color:var(--yellow); }
+.character-streaming #character-cue { color:var(--accent); }
 #character-avatar { width: 64px; height: 64px; border-radius: 18px; object-fit: cover;
   border: 2px solid var(--border); transition: border-color .2s, transform .2s; }
 @media (prefers-reduced-motion: no-preference) {
+  .character-tool-running #character-cue { animation:spin 1.5s linear infinite; }
+  :is(.character-streaming,.character-thinking) #character-cue { animation:typing 1.1s ease-in-out infinite; }
+  @keyframes typing { 50% { transform: translateY(-4px); } }
   .character-idle #character-avatar { animation:character-pulse 5s ease-in-out infinite; }
   .character-thinking #character-avatar { animation:ponder 2.6s ease-in-out infinite; }
   .character-tool-running #character-avatar { animation:work 1s ease-in-out infinite; }
@@ -216,7 +231,12 @@ tr.clickable { cursor: pointer; }
 @keyframes pause { 50% { transform:rotate(-10deg); } }
 @keyframes shake { 25%,75% { transform:translateX(-4px); } 50% { transform:translateX(4px); } }
 @keyframes disconnect { from { filter:none; opacity:1; } }
-#browser-card { min-height: 150px; }
+#browser-card { flex:none; }
+#browser-expanded { margin:auto; width:min(1100px,96vw); max-height:95vh; padding:12px; color:var(--fg); background:var(--bg2); border:1px solid var(--border); border-radius:8px; }
+#browser-expanded::backdrop { background:rgba(0,0,0,.7); }
+#browser-expanded #browser-image { max-height:75vh; }
+#browser-controls { margin-bottom:8px; }
+#browser-expand { margin-left:auto; }
 #browser-viewport { position: relative; min-height: 110px; background: #010409;
   border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 #browser-image { display: block; width: 100%; max-height: 260px; object-fit: contain; background: #010409; }
@@ -533,6 +553,12 @@ button.primary:hover { background:#1c67db; }
     <dialog id="message-actions" aria-label="Message actions"></dialog>
     <div id="agent-layout">
       <div id="chat-col">
+        <div class="row" id="chat-find" role="search" aria-label="Conversation">
+          <input id="chat-query" type="search" placeholder="Find in chat" aria-label="Find in chat" aria-controls="chat-msgs">
+          <span id="chat-count" class="muted" role="status"></span>
+          <button class="sm" id="chat-prev" disabled>Previous</button>
+          <button class="sm" id="chat-next" disabled>Next</button>
+        </div>
         <div id="chat-msgs"></div>
         <div id="approvals" aria-live="polite"></div>
         <div id="context-bar">
@@ -554,19 +580,24 @@ button.primary:hover { background:#1c67db; }
       <div id="activity-col">
         <label class="muted"><input type="checkbox" id="character-enabled" aria-controls="character-card" checked> Show activity character</label>
         <div class="card" id="character-card" hidden>
-          <img id="character-avatar" referrerpolicy="no-referrer"
-               data-avatar-src="/static/shs-agent-profile.jpg"
-               alt="SHS-Agent activity character">
+          <div id="character-portrait">
+            <img id="character-avatar" referrerpolicy="no-referrer"
+                 data-avatar-src="/static/shs-agent-profile.jpg"
+                 alt="SHS-Agent activity character">
+            <span id="character-cue" aria-hidden="true"></span>
+          </div>
           <div id="character-copy">
             <div id="character-state">Idle</div>
             <div id="character-detail" class="muted">Ready for a task</div>
           </div>
         </div>
+        <dialog id="browser-expanded" aria-label="Browser preview"></dialog>
         <div class="card" id="browser-card">
           <h3>Live Browser <span class="muted" id="browser-state">idle</span></h3>
-          <div class="row">
+          <div class="row" id="browser-controls">
             <label class="muted"><input id="browser-live" type="checkbox" checked> Live preview</label>
             <span class="muted" id="browser-stream"></span>
+            <button class="sm" id="browser-expand" aria-haspopup="dialog">Expand</button>
           </div>
           <div class="muted" id="browser-runtime" role="status"></div>
           <div id="browser-viewport">
@@ -585,7 +616,7 @@ button.primary:hover { background:#1c67db; }
           <div class="kv"><span class="k">Finish reason</span><span class="v" id="run-reason">—</span></div>
           <div class="kv"><span class="k">Tool calls</span><span class="v" id="run-tools">—</span></div>
         </div>
-        <div style="flex:1; display:flex; flex-direction:column; min-height:0">
+        <div id="activity-log">
           <h3 style="font-size:12px;text-transform:uppercase;color:var(--fg-dim);letter-spacing:.8px;margin-bottom:8px">
             Activity <span class="muted">(internal events — not user messages)</span></h3>
           <div id="activity-feed"></div>
@@ -1089,7 +1120,10 @@ button.primary:hover { background:#1c67db; }
       <ul>
         <li><b>Run Progress</b> card: current status, step number, finish reason and tool-call count.</li>
         <li>While the agent works, its answer streams in live, word by word.</li>
-        <li><b>■ Cancel run</b> stops a run — the session and everything done so far is kept.</li>
+        <li><b>Stop</b> requests cancellation. It does not undo completed tool actions.</li>
+        <li><b>Next turn only</b> changes the provider, model or thinking level for one accepted prompt.</li>
+        <li><b>Live preview</b> follows the agent browser. Expand for a larger view or uncheck to freeze the last image. Browser actions still appear in Activity.</li>
+        <li><b>Show activity character</b> toggles the animated portrait. System reduced motion keeps the text and icons without movement.</li>
         <li>A run ends with an honest <b>finish reason</b> (e.g. <code>final_answer</code>, <code>max_steps</code>).
         If something failed, you will see that it failed — the GUI never fakes success.</li>
       </ul>
@@ -1115,6 +1149,8 @@ button.primary:hover { background:#1c67db; }
         <li><kbd>Enter</kbd> — send the message you typed in the Agent panel.</li>
         <li><kbd>Shift</kbd>+<kbd>Enter</kbd> — new line inside the message box.</li>
         <li><kbd>Ctrl/Cmd + /</kbd> — focus Agent. Drop or pick UTF-8 text files to attach them to the next prompt and saved chat.</li>
+        <li><kbd>Ctrl/Cmd + F</kbd> — find messages in Agent. Enter and Shift+Enter move between matching messages. Escape clears the search.</li>
+        <li><kbd>Shift + F10</kbd> or right-click a message for actions. Retry and Regenerate send a new turn with the current settings.</li>
         <li><kbd>Ctrl/Cmd + Shift + F</kbd> — filter loaded Workspace files. Expand folders to search their contents by name.</li>
         <li><kbd>Ctrl/Cmd + S</kbd> — save the open Workspace editor. Add to context sends a selection or a snapshot to the Agent draft.</li>
         <li><kbd>Ctrl/Cmd + `</kbd> — focus Terminal. Up and Down recall commands in this tab.</li>
@@ -1244,6 +1280,9 @@ document.addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
     if (e.key === 'b' || e.key === 'B') toggleNav();
     else if (key === '/') openPanel('agent', 'chat-input');
+    else if (key === 'f' && !e.shiftKey && $('panel-agent').classList.contains('active')) {
+      chatQuery.focus(); chatQuery.select();
+    }
     else if (key === '`') openPanel('terminal', 'term-input');
     else if (e.shiftKey && key === 'g') openPanel('git');
     else if (e.shiftKey && key === 'f') {
@@ -1343,15 +1382,15 @@ LOADERS.agent = async () => {
   turnProfile.onchange();
 };
 const CHARACTER_STATES = {
-  idle: ['Idle', 'Ready for a task'],
-  thinking: ['Thinking', 'Planning the next step'],
-  'tool-running': ['Working', 'Using a tool'],
-  'waiting-for-permission': ['Waiting', 'Needs permission to continue'],
-  streaming: ['Responding', 'Streaming the answer'],
-  success: ['Complete', 'Task finished successfully'],
-  partial: ['Partial', 'Task stopped before completion'],
-  error: ['Error', 'The run reported an error'],
-  offline: ['Offline', 'WebSocket disconnected'],
+  idle: ['Idle', 'Ready for a task', '●'],
+  thinking: ['Thinking', 'Planning the next step', '…'],
+  'tool-running': ['Working', 'Using a tool', '↻'],
+  'waiting-for-permission': ['Waiting', 'Needs permission to continue', '?'],
+  streaming: ['Responding', 'Streaming the answer', '»'],
+  success: ['Complete', 'Task finished successfully', '✓'],
+  partial: ['Partial', 'Task stopped before completion', 'Ⅱ'],
+  error: ['Error', 'The run reported an error', '!'],
+  offline: ['Offline', 'WebSocket disconnected', '×'],
 };
 function setCharacterState(state, detail) {
   const normalized = CHARACTER_STATES[state] ? state : 'idle';
@@ -1359,6 +1398,7 @@ function setCharacterState(state, detail) {
   const card = $('character-card');
   if (card.classList.contains('character-' + normalized) && $('character-detail').textContent === (detail || labels[1])) return;
   card.className = 'card character-' + normalized;
+  $('character-cue').textContent = labels[2];
   $('character-state').textContent = labels[0];
   $('character-detail').textContent = detail || labels[1];
   $('agent-run-state').textContent = ['idle','offline'].includes(normalized) ? '' : labels[0] + (detail ? ' · ' + detail : '');
@@ -1400,9 +1440,25 @@ function socketUrl(path) {
   const key = API_KEY ? `?api_key=${encodeURIComponent(API_KEY)}` : '';
   return `${proto}//${location.host}/ws/${path}${key}`;
 }
+const expanded = $('browser-expanded');
+$('browser-expand').onclick = () => {
+  if (expanded.open) return expanded.close();
+  expanded.append($('browser-card'));
+  $('browser-expand').textContent = 'Collapse';
+  expanded.showModal();
+  $('browser-expand').focus();
+};
+expanded.onclose = () => {
+  expanded.after($('browser-card'));
+  $('browser-expand').textContent = 'Expand';
+  $('browser-expand').focus();
+};
+try { $('browser-live').checked = localStorage.getItem('shs-gui-preview') !== 'off'; } catch {}
 $('browser-live').onchange = () => {
   const enabled = $('browser-live').checked;
+  try { localStorage.setItem('shs-gui-preview', enabled ? 'on' : 'off'); } catch {}
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'browser_frames', enabled}));
+  if ($('browser-state').textContent === 'live') setBrowserState('last frame');
   $('browser-stream').textContent = enabled ? '' : 'Paused';
 };
 function wsUrl(sessionId) {
@@ -1413,6 +1469,7 @@ function wsUrl(sessionId) {
 function agentConnect(sessionId) {
   clearTimeout(reconnectTimer);
   if (ws) ws.close();
+  resetChatFind();
   if (sessionId !== wsSession) {
     resetTurnSettings();
     clearContext();
@@ -1432,6 +1489,7 @@ function agentConnect(sessionId) {
   const socket = ws = new WebSocket(wsUrl(sessionId));
   ws.onopen = () => {
     if (socket !== ws) return;
+    if (new URL(socket.url).searchParams.has('frames') !== $('browser-live').checked) $('browser-live').onchange();
     $('ws-dot').className = 'dot on'; $('ws-label').textContent = 'WebSocket connected';
     setRunState('idle'); setCharacterState('idle');
   };
@@ -1440,6 +1498,8 @@ function agentConnect(sessionId) {
     $('ws-dot').className = 'dot off'; $('ws-label').textContent = 'WebSocket disconnected';
     if (runActive) addMsg('system', 'Connection lost. Check Sessions for the run outcome.');
     setCharacterState('offline');
+    if ($('browser-image').hasAttribute('src')) setBrowserState('disconnected');
+    $('browser-stream').textContent = $('browser-live').checked ? '' : 'Paused';
     endRun('disconnected');
     reconnectTimer = setTimeout(() => { if (socket === ws) agentConnect(sessionId); }, 3000);
   };
@@ -1467,6 +1527,7 @@ function endRun(s) {
   currentTurn = null;
   pendingText = ''; streamingMsg = null; runActive = false;
   setRunState(s);
+  if (chatQuery.value) findChat();
 }
 function acceptDraft() {
   if (!pendingText) return;
@@ -1514,34 +1575,47 @@ function requestPermission(f, socket = ws, target = $('approvals')) {
   actionButton(row, question ? 'Cancel' : 'Deny', () => answer(question ? null : 'deny'));
   actionButton(row, question ? 'Reply' : 'Allow once', () => answer(question ? input.value : 'allow'));
   target.append(box);
-  if (socket === ws) setCharacterState('waiting-for-permission', question ? 'Answer the agent question' : 'Review tool arguments');
+  if (socket === ws) {
+    if (expanded.open) expanded.close();
+    setCharacterState('waiting-for-permission', question ? 'Answer the agent question' : 'Review tool arguments');
+  }
+}
+const runningTools = [];
+function showWork() {
+  if (!runActive || $('approvals').childElementCount) return;
+  if (runningTools.length) setCharacterState('tool-running', runningTools.at(-1));
+  else setCharacterState('thinking');
 }
 function handleEvent(f) {
   const ev = f.event || f.type;
   if (ev === 'permission_request') return requestPermission(f);
   if (ev === 'permission_closed') {
     $('prompt-' + f.id)?.remove();
-    if (!$('approvals').childElementCount && runActive) setCharacterState('thinking');
+    showWork();
     return;
   }
   if (ev === 'llm_delta') {
     if (!runActive) return;
-    setCharacterState('streaming');
-    if (!streamingMsg) {
-      streamingMsg = addMsg('assistant', '');
-    }
-    streamingMsg.querySelector('.body').textContent += (f.text || '');
+    if (!$('approvals').childElementCount) setCharacterState('streaming');
+    if (!streamingMsg) streamingMsg = addMsg('assistant', '');
+    const body = streamingMsg.querySelector('.body');
+    if (body.firstChild) body.firstChild.appendData(f.text || '');
+    else body.textContent = f.text || '';
     scrollChat();
     return;
   }
   if (ev === 'agent_start') {
     const prompt = acceptDraft();
     if (prompt) currentTurn = {prompt, started:f.ts};
-    runActive = true; toolCallCount = 0; currentStep = 0;
-    setRunState('running'); setCharacterState('thinking');
-    $('run-reason').textContent = '—'; $('run-tools').textContent = '0';
+    runActive = true; toolCallCount = 0; currentStep = 0; runningTools.length = 0;
+    setRunState('running'); showWork();
+    $('run-step').textContent = $('run-reason').textContent = '—'; $('run-tools').textContent = '0';
     actLine('● run started', 'ok');
     return;
+  }
+  if (ev === 'step' || ev === 'step_start' || ev === 'llm_start') {
+    runningTools.length = 0;
+    showWork();
   }
   if (ev === 'step' || ev === 'step_start') {
     currentStep = Math.max(currentStep, f.step || 0);
@@ -1550,10 +1624,14 @@ function handleEvent(f) {
   }
   if (ev === 'tool_start') {
     toolCallCount++; $('run-tools').textContent = toolCallCount;
-    setCharacterState('tool-running', f.tool || 'Using a tool');
+    runningTools.push(f.tool);
+    showWork();
     actLine(`⚒ ${esc(f.tool)} — ${esc((f.args_preview||'').slice(0,60))}`, 'tool');
   }
-  if (ev === 'tool_end') {
+  if (ev === 'tool_end' || ev === 'tool_error') {
+    const index = runningTools.indexOf(f.tool);
+    if (index >= 0) runningTools.splice(index, 1);
+    showWork();
     actLine(`${f.success ? '✓' : '✗'} ${esc(f.tool)} ${esc((f.preview||'').slice(0,50))}`,
             f.success ? 'ok' : 'err');
   }
@@ -1579,11 +1657,11 @@ function handleEvent(f) {
   }
   if (ev === 'browser_end') {
     setBrowserState('closed', f.provider);
-    $('browser-stream').textContent = '';
+    $('browser-stream').textContent = $('browser-live').checked ? '' : 'Paused';
   }
   if (ev === 'browser_frame' || ev === 'browser_screenshot') {
+    if (!$('browser-live').checked || (f.session_id && f.session_id !== wsSession)) return;
     if (ev === 'browser_frame') {
-      if (!$('browser-live').checked) return;
       $('browser-stream').textContent = f.stream === 'screencast' ? 'Screencast' : 'Snapshots';
     }
     if (f.image) {
@@ -1646,9 +1724,15 @@ function savedActions(div, message) {
     field.value = body.textContent;
     actionButton(editor, 'Save', async () => {
       const content = field.value.trim();
-      if (content && await change({content})) { body.textContent = content; editor.remove(); }
+      if (!content) { field.focus(); return; }
+      if (await change({content})) {
+        body.textContent = content;
+        editor.remove();
+        if (chatQuery.value) findChat();
+        div.focus();
+      }
     });
-    actionButton(editor, 'Cancel', () => editor.remove());
+    actionButton(editor, 'Cancel', () => { editor.remove(); div.focus(); });
     div.append(editor);
     field.focus();
   });
@@ -1658,7 +1742,13 @@ function savedActions(div, message) {
   });
   like.setAttribute('aria-pressed', String(message.liked));
   actionButton(row, 'Delete', async () => {
-    if (confirm('Delete this message from session history?') && await change({delete:true})) div.remove();
+    if (!confirm('Delete this message from session history?') || !await change({delete:true})) return;
+    if (!div.isConnected) return;
+    div.dispatchEvent(new Event('promptdeleted'));
+    const next = div.nextElementSibling;
+    div.remove();
+    if (chatQuery.value) findChat();
+    (next?.tabIndex === 0 ? next : $('chat-input')).focus();
   });
   row.querySelectorAll('button:not(.copy,.select-text)').forEach(b => b.disabled = runActive);
 }
@@ -1708,6 +1798,7 @@ function addMsg(role, text, saved) {
         input.value = prompt.querySelector('.body').textContent;
         agentSend();
       });
+      if (role === 'assistant') prompt.addEventListener('promptdeleted', () => repeat.remove(), {once:true});
       repeat.disabled = runActive;
       repeat.title = 'Resend as a new turn with the current settings';
     }
@@ -1717,7 +1808,40 @@ function addMsg(role, text, saved) {
   scrollChat();
   return div;
 }
-function scrollChat() { const c = $('chat-msgs'); c.scrollTop = c.scrollHeight; }
+const chatQuery = $('chat-query');
+function findChat(direction = 0) {
+  const query = chatQuery.value.trim().toLowerCase();
+  const previous = $('chat-msgs').querySelector('.search-hit');
+  previous?.classList.remove('search-hit');
+  const hits = query ? [...$('chat-msgs').querySelectorAll('.msg:not(.system)')].filter(
+    msg => msg.querySelector('.body').textContent.toLowerCase().includes(query)) : [];
+  const current = hits.indexOf(previous);
+  const index = current < 0 ? 0 : (current + direction + hits.length) % hits.length;
+  $('chat-count').textContent = !query ? '' : hits.length ? `${index + 1} of ${hits.length}` : 'No matches';
+  $('chat-prev').disabled = $('chat-next').disabled = hits.length < 2;
+  if (hits.length) {
+    hits[index].classList.add('search-hit');
+    hits[index].scrollIntoView({block:'nearest'});
+  }
+}
+function resetChatFind() {
+  chatQuery.value = '';
+  findChat();
+}
+chatQuery.oninput = () => findChat();
+chatQuery.onkeydown = e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') findChat(e.shiftKey ? -1 : 1);
+  else if (e.key === 'Escape') { resetChatFind(); $('chat-input').focus(); }
+  else return;
+  e.preventDefault();
+};
+$('chat-prev').onclick = () => findChat(-1);
+$('chat-next').onclick = () => findChat(1);
+function scrollChat() {
+  if (chatQuery.value.trim()) return;
+  const c = $('chat-msgs'); c.scrollTop = c.scrollHeight;
+}
 function actLine(text, cls) {
   const d = document.createElement('div');
   d.className = 'act-line ' + (cls || '');

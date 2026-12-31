@@ -2,6 +2,10 @@
 
 **2026-12-31** · [Release notes](RELEASE-NOTES.md) · [Changelog](changelog/CHANGELOG.md)
 
+## Source updates since the packaged build
+
+The sections below describe 4.5.0. In the current source, the GUI can also stream a Chromium screencast with a snapshot fallback, expand or pause the preview, and animate the bundled portrait with nine activity states. Agent includes in-chat search, keyboard message actions and next-turn provider, model and thinking overrides. Pipeline approvals, optional terminal reconnection, binary versions and folder moves are covered in the [GUI guide](docs/GUI_GUIDE.md). See the [test report](TEST-REPORT.md) for source-only benchmarks and remaining gaps; these updates are not in the preserved binaries.
+
 ## Working in a project
 
 - Manage named provider profiles, masked credentials, models, thinking levels and token limits. Override a provider for a CLI task without switching the saved default.

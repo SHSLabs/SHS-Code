@@ -206,11 +206,15 @@ class ConnectionManager:
 
     async def send(self, session_id: str, data: dict) -> None:
         """Fan a frame out to every socket watching this session."""
+        visual = data.get('type') in ('browser_frame', 'browser_screenshot')
+        viewers = self.frame_viewers(session_id) if visual else list(self.active.get(session_id, []))
+        if not viewers:
+            return
         payload = json.dumps(data)
-        viewers = (self.frame_viewers(session_id) if data.get('type') == 'browser_frame'
-                   else list(self.active.get(session_id, [])))
         for ws in viewers:
             try:
+                if visual and not ws.state.live_frames:
+                    continue
                 await ws.send_text(payload)
             except Exception:
                 self.disconnect_one(ws, session_id)

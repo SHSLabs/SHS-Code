@@ -120,6 +120,24 @@ def test_untrusted_socket_cannot_resume(client, gui):
         assert not gui.manager.frame_viewers('private')
 
 
+def test_paused_preview_survives_reload_and_rejects_late_images(page):
+    from playwright.sync_api import expect
+
+    page.click('[data-panel=agent]')
+    page.uncheck('#browser-live')
+    page.reload()
+    page.click('[data-panel=agent]')
+    expect(page.locator('#ws-label')).to_have_text('WebSocket connected')
+    expect(page.locator('#browser-live')).not_to_be_checked()
+    assert 'frames=1' not in page.evaluate('ws.url')
+    page.evaluate("handleEvent({type:'browser_screenshot', image:'late'})")
+    expect(page.locator('#browser-image')).to_be_hidden()
+    expect(page.locator('#browser-stream')).to_have_text('Paused')
+    page.check('#browser-live')
+    page.evaluate("handleEvent({type:'browser_frame', session_id:'previous', image:'late'})")
+    expect(page.locator('#browser-image')).to_be_hidden()
+
+
 def test_live_chromium_screencast_pause_resume_and_switch_tabs(page, monkeypatch):
     from playwright.sync_api import expect
 
@@ -161,10 +179,21 @@ def test_live_chromium_screencast_pause_resume_and_switch_tabs(page, monkeypatch
         expect(page.locator('#browser-runtime')).to_contain_text('runtime not found')
         expect(page.locator('#browser-stream')).to_have_text('Screencast')
         page.wait_for_function('window.images.size >= 5')
+        page.click('#browser-expand')
+        dialog = page.get_by_role('dialog', name='Browser preview')
+        expect(dialog.locator('#browser-image')).to_be_visible()
+        before = page.evaluate('window.images.size')
+        page.wait_for_function('size => window.images.size > size', arg=before)
         page.uncheck('#browser-live')
         expect(page.locator('#browser-stream')).to_have_text('Paused')
+        expect(page.locator('#browser-state')).to_have_text('last frame')
+        frozen = page.get_attribute('#browser-image', 'src')
+        page.keyboard.press('Escape')
+        expect(dialog).not_to_be_visible()
+        expect(page.locator('#browser-expand')).to_be_focused()
         switch.set()
         expect(page.locator('#browser-url')).to_contain_text('second')
+        assert page.get_attribute('#browser-image', 'src') == frozen
         page.check('#browser-live')
         expect(page.locator('#browser-stream')).to_have_text('Screencast')
         expect(page.locator('#browser-url')).to_contain_text('second')

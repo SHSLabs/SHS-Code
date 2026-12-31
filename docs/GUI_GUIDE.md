@@ -185,7 +185,16 @@ messages and the agent's **final answers**, streaming live). Right: the
 **activity feed** — the agent's internal work log (every tool call, file
 change, step), which is deliberately kept **separate from your conversation**.
 The **Run Progress** card tracks status / step / finish reason / tool calls.
-Buttons: **New** (fresh session), **■ Cancel run** (stop — nothing is lost). Turn off **Show activity character** to hide the activity portrait; that also stops loading its bundled image.
+
+- **New** opens a fresh session. **Stop** requests cancellation; it doesn't undo completed tool actions. In **Plan**, review gated tools before allowing them once or denying them.
+- **Next turn only** overrides the provider, model or thinking level without changing saved defaults. An accepted request resets the overrides. If validation fails, the draft and selections stay available for correction.
+- **Attach text** or drop UTF-8 text files into chat (64 KiB total). Review the contents before sending: they're included in the prompt and saved conversation, not uploaded to the project. Detached runs don't support these attachments.
+- **Find in chat** searches the loaded prompts and replies, not system notices or button labels. Previous and Next wrap around. While a query is active, new text won't automatically scroll you to the bottom.
+- Right-click a message or focus it and press **Shift+F10**. **Copy** and **Select** work during a run. **Retry** on a prompt and **Regenerate** on its answer send a new turn using current settings, not the original overrides. Confirm before replacing a draft or attachments. On saved messages, **Like** toggles feedback, **Delete** removes that message from history, and **Edit** changes a prompt without resending it. These actions don't roll back file changes.
+
+**Activity character.** The bundled portrait and status cue distinguish idle, thinking, tool work, permission requests, responding, complete, partial, error and offline states. Reduced motion leaves the labels and cue visible without movement. Turn off **Show activity character** to hide it and skip loading the portrait. Text run status remains available.
+
+**Live Browser.** The source GUI defaults to **Live preview** on. A trusted session viewer receives a Chromium screencast where supported, or periodic snapshots otherwise. **Expand** enlarges the same stream; **Collapse** or Escape returns it to the panel. Uncheck **Live preview** to freeze the last image and stop receiving viewport images and tool screenshots. Action events still appear and the agent can still use the browser. This is a view, not a recording or a remote-control session. Check the provider and fallback label: Chromium fallback is not Obscura.
 
 ### ⬢ Tasks
 Every job the agent has run, with its **true lifecycle status**. Click any task
@@ -198,7 +207,9 @@ For **very large goals** (e.g. "migrate this whole project to Python 3.12").
 Your goal is decomposed by a PM step, ordered into dependency waves by an
 Architect step, executed by many lightweight engineer workers with dynamic
 concurrency, and checked by a QA gate. The panel shows the honest result:
-QA pass/fail, how many tasks, peak workers, conflicts, unresolved items. The four built-in roles also show incremental text while each stage is running; the final stage output replaces its live preview.
+QA pass/fail, how many tasks, peak workers, conflicts, unresolved items.
+
+The separate multi-agent pipeline shows incremental text for the four built-in roles; the final output replaces the preview. In Plan mode, answer permission requests in the pipeline panel, not Agent. **Allow once** applies to that request only. A retry may ask again. **Stop pipeline** cancels the pipeline; **Draft in Agent** opens a debug prompt without sending it.
 
 ### ▤ Workspace
 Four tabs at the top:
@@ -206,7 +217,7 @@ Four tabs at the top:
 - **Files** — a browser for the server's working folder. Click folders to
   expand, click a file to view its contents (large files are truncated
   for safety). You cannot escape the workspace folder — path traversal
-  is blocked. Drag a file onto an existing folder or **Drop into project root** to move it. The move refuses an existing destination and requires saved edits; right-click or press Shift+F10 for a folder-path move action. **Versions** stores a current text snapshot and then retains up to 20 pre-save revisions in the server journal; loading the history is optional, and restore rejects stale files.
+  is blocked. Drag a file or folder onto an existing folder or **Drop into project root** to move it. Save edits first. Right-click or press Shift+F10 for **Move to folder**. Moves reject destination conflicts; folder moves also reject hidden items, links, special files and unsupported platforms. **Versions** keeps up to 20 text or binary snapshots per path in the server journal, up to 4 MiB each. Saving a snapshot enables history for subsequent editor saves. Restores check for stale files and use the full bytes, not the truncated preview. Binary files aren't text-editable.
 - **Artifacts** — preview files linked to tasks in the selected project.
 - **Visual tasks** — browse project tasks and open a task to inspect its progress.
 - **Changes** — a diff-viewer (v4.2.0): it shows exactly *what changed*
@@ -231,9 +242,7 @@ choose which skills the agent can use automatically. A server marked
 **enabled** isn't necessarily connected.
 
 ### ▸_ Terminal
-A real command line in the browser, running in the server's working directory.
-Type a command, press <kbd>Enter</kbd>, see output + exit code. Handy for
-quick checks (`ls`, `python --version`, running the agent's output…).
+The shell runs with the server's permissions, not in a sandbox. Use **One command** for an individual command and exit code, or start a persistent shell to keep the directory and environment across commands. Select **Reconnect for 2 min** before starting to allow a same-tab reconnect after a reload or network interruption. Replay is bounded; closing the shell, server shutdown or expiry ends the session. Linux was exercised directly, not Windows.
 
 ### ⑂ Git
 Local version control: current branch and changes, create branches, commit
@@ -252,8 +261,8 @@ itself: project-aware build, tests, lint, typecheck. Green PASS rows mean the
 check genuinely passed; red FAIL rows show the output so you can see why.
 
 ### ◷ Sessions
-Your conversation history. Every session (CLI or GUI) is listed with its state
-and step count. Click one to browse its messages — **final answers vs interim
+Search the 30 most recent loaded sessions by ID, goal or state. Click one
+to browse its messages — **final answers vs interim
 narration are labeled and separated** — then **Continue in Agent panel** to
 pick up exactly where you left off.
 
@@ -360,6 +369,13 @@ installation identity).
 | Keys | Action |
 |---|---|
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Cmd</kbd>+<kbd>B</kbd> | Hide or show the left navigation |
+| Ctrl/Cmd + / | Focus the Agent draft |
+| Ctrl/Cmd + F in Agent | Find in chat; Enter/Shift+Enter go forward/back, Escape clears and returns to the draft |
+| Shift + F10 | Open actions for a focused message or Workspace entry |
+| Ctrl/Cmd + Shift + F | Filter loaded Workspace files |
+| Ctrl/Cmd + S | Save the open Workspace editor |
+| Ctrl/Cmd + ` | Focus Terminal |
+| Ctrl/Cmd + Shift + G | Open Git |
 | <kbd>Enter</kbd> | Send the message (Agent panel input) |
 | <kbd>Shift</kbd>+<kbd>Enter</kbd> | New line inside the message input |
 | <kbd>Esc</kbd> | Close the navigation drawer (small screens) or the open dialog |
@@ -375,10 +391,7 @@ installation identity).
 | System diagnostics | rotating log files | Logs panel |
 | API keys / tokens | encrypted/secrets store, 0600 | Settings (masked) |
 
-Only interface preferences (navigation visibility and character visibility) are
-stored in this browser's local storage. Artifact snapshots and sessions live on
-the server. You can
-open the GUI from any browser and continue seamlessly.
+Navigation, character visibility and live preview preferences use browser local storage. Opt-in terminal reconnection uses tab session storage for the resume token and working directory. Artifact snapshots and sessions live on the server. Reopen saved conversations from **Sessions**; a new browser won't inherit your tab's terminal reconnection.
 
 ## 13. Troubleshooting
 
@@ -442,8 +455,7 @@ stack vertically. The ☰ button (or <kbd>Ctrl</kbd>+<kbd>B</kbd> on desktop)
 toggles it.
 
 **Q: How do I stop a run that's going wrong?**
-**■ Cancel run** in the Agent panel. Everything done so far is kept; you can
-continue the session later or start a new one.
+Select **Stop** in the Agent panel. Completed tool actions aren't reversed. Check the session history and workspace before retrying.
 
 ## 15. CLI ↔ GUI cheat sheet
 

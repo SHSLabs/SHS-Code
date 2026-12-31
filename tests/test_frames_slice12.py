@@ -42,6 +42,22 @@ def test_frame_subscription_requires_trusted_peer(client, gui, monkeypatch):
         assert not gui.manager.frame_viewers('test-frames')
 
 
+@pytest.mark.parametrize('kind', ['browser_frame', 'browser_screenshot'])
+async def test_visual_payloads_only_reach_subscribed_session(kind):
+    from app.server.main import ConnectionManager
+
+    manager = ConnectionManager()
+    viewer, paused, other = [SimpleNamespace(state=SimpleNamespace(live_frames=enabled), send_text=AsyncMock())
+                             for enabled in (True, False, True)]
+    manager.active = {'one': [viewer, paused], 'two': [other]}
+    await manager.send('one', {'type': kind, 'image': 'sample'})
+    viewer.send_text.assert_awaited_once()
+    paused.send_text.assert_not_awaited()
+    other.send_text.assert_not_awaited()
+    await manager.send('one', {'type': 'browser_click'})
+    paused.send_text.assert_awaited_once()
+
+
 async def test_slow_viewer_cancellation_and_isolation(monkeypatch):
     from app.server import main
     from app.tool.base import ToolCollection

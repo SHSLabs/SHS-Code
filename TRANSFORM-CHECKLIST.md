@@ -1,8 +1,18 @@
 # SHS-Code Transformation Checklist
 
-## Slice 18 — final verification (2026-12-31)
+## Current source after `07631d9` (2026-12-31)
 
-**15 requirements: 2 WORKS (1 and 11), 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** The numbered assessment below counts requirements once. The following checks add evidence, not new requirements. See [TEST-REPORT.md](TEST-REPORT.md) for the runs and limitations.
+**15 requirements: 4 WORKS (1, 6, 10, 11), 11 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** WORKS means the named behavior was exercised on the indicated host, not that every integration or package is certified. See the [current matrix](#current-requirement-matrix) and [test report](TEST-REPORT.md). Earlier slice totals are historical.
+
+- [x] **Character and UX on Linux Chromium:** nine activity animations, reduced motion, off switch, approval and cancellation states, message actions, draft confirmation, in-chat search and keyboard navigation. This verifies presentation, not image redistribution rights.
+- [x] **Live visual stream on Linux Chromium:** a changing local page, enlarged view, pause, tab switch, resume and shutdown. Viewers who pause no longer receive explicit screenshot events either. Snapshot fallback and isolation have fixture coverage.
+- [x] **Exact local measurements:** 159.168 vs 2.344 ms per 100 cold vs warm estimates, 93.776 vs 32.199 ms serial vs grouped tool dispatch, 1.373 ms first text and 31.918 ms complete reply on loopback, 11.868 fps at the Chromium capture iterator. See the report for sample counts and controls.
+- [x] **Verification:** 1,153 passed, 3 skipped, 0 failures, 2 warnings in 147.75 s; 9 additional Android bridge tests passed. All eight release hashes unchanged; no rebuild or push.
+- [ ] **Still open:** actual Obscura, wider live-provider and platform coverage, native devices and installers, collaboration, assistive technology, independent portrait rights and cross-platform performance budgets. No product-parity claim.
+
+## Slice 18 — historical verification (2026-12-31)
+
+**15 requirements: 2 WORKS (1 and 11), 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** These were the totals at Slice 18, before the source changes above. See [TEST-REPORT.md](TEST-REPORT.md) for the runs and limitations.
 
 - [x] **Source tests:** 1,118 passed, 3 skipped, 0 failed, 2 warnings in both serial and parallel runs. The separate Android Python bridge suite passed 9 tests. Isolated saved settings and cached development configuration without changing application defaults.
 - [x] **Live Astra via the configured proxy:** the CLI completed an 11-step coding task using the advertised alias and native Responses. Independently verified the four generated tests and 3,280 input sequences. The proxy rejected the literal Astra model name; direct vendor access was not verified.
@@ -27,6 +37,10 @@
 ## Slice 12 — prior assessment (2026-12-31)
 
 **15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** The unchanged requirement totals do not imply broad platform completion. Slice 12 adds per-role streamed previews, active-session browser frames, optional bundled avatar display, text artifact versioning, guarded file moves, browser accessibility improvements and opt-in Windows/macOS signing configuration. Local fixture and Chromium tests are evidence for those subfeatures, not live-vendor, screen-reader, cross-platform or production-release acceptance. A working subfeature does not make a whole platform complete. `PARTIAL` includes tested behavior and a named gap; zero `UNVERIFIED` does **not** mean every integration was exercised. See the Slice 12, Slice 10 and Slice 9 checks below and [the Slice 7 report](TRANSFORM-REPORT.md) for earlier build and verification scope.
+
+## Current requirement matrix
+
+The 15 rows below supersede the historical assessments. Linux Chromium evidence applies to the web GUI served from source. A tested local feature does not establish cross-platform parity.
 
 | # | Status | Requirement and current evidence | Remaining boundary |
 |---|---|---|---|

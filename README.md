@@ -182,6 +182,12 @@ Most chat assistants *answer*. SHS-Code **executes**.
 - **Visual activity:** opt into browser frames while the agent is browsing. Toggle the bundled SHS-Agent portrait, use keyboard navigation or enable reduced motion.
 - **GUI fixes:** resume sessions in Agent, review staged changes before the first commit and see individual QA failures and GitHub errors.
 
+### Source GUI updates after the packaged build
+
+The current source adds per-turn provider/model/thinking overrides, interactive pipeline approvals, opt-in terminal reconnection, folder moves and binary snapshots. In Agent, use Ctrl/Cmd+F to find messages, Shift+F10 for message actions and **Expand** to follow the browser screencast. **Live preview** and **Show activity character** are independent preferences. See the [GUI guide](docs/GUI_GUIDE.md) for behavior and limits. The existing release files have not been rebuilt with these changes.
+
+Run `python -m scripts.slice10_bench` for local comparisons or add `--browser` with Playwright Chromium installed. The [test report](TEST-REPORT.md) gives measured numbers, controls and limitations. These are not vendor or cross-platform speed guarantees.
+
 ### Native Responses API and performance
 
 - **Native Responses API:** OpenAI and universal clients can use `/responses` with reasoning models, encrypted reasoning continuity, function calls, and streamed output events.

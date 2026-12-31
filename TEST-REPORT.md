@@ -1,3 +1,36 @@
+# Source verification after `07631d9` (2026-12-31 UTC)
+
+## Tests, browser checks and preservation
+
+- `python -m pytest -rs` with four workers, an isolated `HOME` and Chromium enabled: **1,156 collected, 1,153 passed, 3 skipped, 0 failures, 0 errors, 2 warnings in 147.75 s**. The skips were two Linux OpenShell/sandbox cases and optional AsyncSSH. The warnings were a temporary Fernet key and a provider-detection test without a configured model. No browser test was skipped.
+- `python -m pytest -n 0 -rs android/runtime/test_mobile.py`: **9 passed in 4.76 s** outside the default collection. This exercises the Python bridge, not an installed Android app.
+- Browser tests launched the source FastAPI app on loopback with Uvicorn and drove headless Chromium. `tests/test_gui_turns.py` checks the nine distinct animation names and reduced motion, Plan approval, cancellation, draft preservation, action menus and search after edit/delete. The parallel-tool and delta transitions in the character test use injected events. `tests/test_gui_slice5.py` exercises Copy, Like, Delete, Edit, Retry, Regenerate and Stop. `tests/test_gui_slice12.py` covers the portrait switch, fallback and navigation.
+- `tests/test_browser_runtime.py` uses a real changing **local** page with a fixture agent: observed distinct screencast frames, ongoing updates while expanded, a frozen paused image, Escape focus return, tab change, resume and close. `tests/test_frames_slice12.py` checks viewer/session isolation for both stream frames and screenshot events. CDP fallback and slow-send tests use fixtures. No real Obscura installation or live model was involved.
+- The first focused run exposed two pipeline fixture failures. One-word mock replies triggered the engineer's minimum-output retry and a second permission request. The fixture now describes the actual tool outcome in a full report. Both decisions and Stop passed on rerun (3 tests in 6.53 s) without weakening the production gate. Focused checks overlap the full suite.
+- All six entries in `release/SHA256SUMS-4.5.0` verified. All eight files in the untracked `release/` directory matched their pre-work SHA-256 values. No package rebuild, publication or push. Results describe source, not the packaged GUI.
+
+## Local speed measurements
+
+Linux x86-64, Python 3.12.3, Playwright 1.66.1, headless Chromium 161.0.8219.4. Ran `python -m scripts.slice10_bench --browser` in an isolated home before the full suite. Omit `--browser` to run without Chromium. The numbers below are from one invocation, not a best-of comparison or a packaged-release benchmark.
+
+| Measurement | Observed | Method |
+|---|---:|---|
+| 100 cold estimates | 159.168 ms | Median of 11 batches of fresh 80-message histories; construction excluded |
+| 100 warm estimates | 2.344 ms | Median of 11 batches reusing cached message sizes; same token counts |
+| Trim 80 messages to 20 | 1.686 ms | Median of 11 trims to a quarter budget |
+| Plan, serial dispatch | 93.776 ms | Median of 11 batches of four reads, one write, four reads |
+| Build, grouped reads | 32.199 ms | Same calls, 10 ms simulated work per call, ordered results |
+| First streamed text | 1.373 ms | Median to first callback across 12 loopback Chat requests |
+| Complete reply | 31.918 ms | Same 12 requests; fixture waits 30 ms between two pieces of text |
+| TCP connections | 1 | 12 requests alternating two fixture credentials |
+| First screencast frame | 88.037 ms | Single sample from a ready 960 × 640 page changing color every 40 ms |
+| Frame interval | 84.291 ms | Median of 30 successive Chromium capture intervals |
+| Capture throughput | 11.868 fps | 30 intervals divided by elapsed time from first to 31st frame |
+
+The cold batch took **67.90×** as long as the warm batch. Build took **65.66% less time** than serial Plan dispatch for the simulated workload (2.91× ratio). These are within-run controls, not a previous-version baseline. No model, external network or human approval latency was measured. The browser timings stop at the capture iterator, before WebSocket delivery, image decoding or display. They exclude browser startup and do not establish sustained frame rate, memory use or battery cost on other platforms.
+
+---
+
 # Live Astra native Responses — PASS on retry (2026-12-31 UTC)
 
 Ran the source CLI at `697ab25` twice with separate, empty workspaces and fresh homes. The task was to write `intervals.py` implementing `merge_intervals` for a one-pass iterable of closed integer intervals. Both runs used `api_mode: responses` and the local proxy’s only advertised alias, `claude-sonnet-4-5`, configured for `openai/responses/gpt-6.3-astra`. The trace verifies the native API path to that proxy, not independent upstream model identity.

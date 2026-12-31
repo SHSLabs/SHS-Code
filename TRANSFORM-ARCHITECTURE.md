@@ -143,7 +143,7 @@ The visual surface consumes browser activity events and artifacts. It must suppo
 
 Add the character as an optional presentation component, not as agent identity or a required runtime dependency. It consumes normalized activity states such as `idle`, `thinking`, `tool-running`, `waiting-for-permission`, `streaming`, `success`, `partial`, `error`, and `offline`.
 
-The asset pipeline must document source, license/permission, sizes, fallback avatar, reduced-motion behavior, and a no-character accessibility mode. Until the `shs-agent` asset and usage rights are supplied, the architecture reserves the slot but does not assume an image or create a derivative.
+Source implementation: `app/server/static/shs-agent-profile.jpg` is the existing repo portrait introduced in `bc743e0` (460 × 460, 17,697 bytes), displayed at 64 × 64 CSS pixels. The local `shs-agent-placeholder.svg` (160 × 160 viewBox, 876 bytes) backs failed loads. Neither asset was changed. The GUI applies CSS motion to the image and status cue, disables motion for the system preference and remembers an explicit off switch. The repository identifies this as SHS-Agent; independent GitHub image provenance and a separate redistribution grant have not been established. Verify rights before redistribution; see `NOTICE` for branding limits.
 
 ### 3.7 Provider/model management
 
