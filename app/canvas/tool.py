@@ -75,8 +75,8 @@ class CanvasTool(BaseTool):
     description = (
         "Render UI components (text, charts, tables, images, buttons) on a live "
         "canvas that users can view in real-time via the web interface. "
-        "Use canvas_render to display results, canvas_add_chart for quick charts, "
-        "and canvas_clear to reset the canvas."
+        "Use action render with components (text uses props.text.content), "
+        "add_chart for quick charts, or clear to reset the canvas."
     )
     parameters = {
         "type": "object",
@@ -88,7 +88,7 @@ class CanvasTool(BaseTool):
             },
             "session_id": {
                 "type": "string",
-                "description": "Canvas session ID (auto-generated if empty).",
+                "description": "Omit to use the current agent session.",
             },
             "components": {
                 "type": "array",
@@ -132,7 +132,7 @@ class CanvasTool(BaseTool):
         Parameters
         ----------
         session_id:
-            Default session ID.  Can be overridden per-call.
+            Bound session ID. Unbound tools can select a session per call.
         """
         self._default_session_id = session_id or ""
         self._server = get_canvas_server()
@@ -161,6 +161,8 @@ class CanvasTool(BaseTool):
         clear_first:
             Whether to clear before rendering.
         """
+        if self._default_session_id and session_id and session_id != self._default_session_id:
+            return ToolResult(error='Canvas is bound to the current session')
         sid = session_id or self._default_session_id
         if not sid:
             import uuid

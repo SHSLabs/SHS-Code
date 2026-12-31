@@ -127,3 +127,78 @@ def test_live_chromium_viewport(page, monkeypatch):
         change.set()
         finish.set()
     expect(page.locator('#browser-state')).to_have_text('closed')
+
+
+def test_canvas_viewer_scope_and_sync(client, gui, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.canvas import CanvasServer, CanvasTool, text_component
+
+    server = CanvasServer()
+    monkeypatch.setattr('app.canvas.tool._global_canvas_server', server)
+    monkeypatch.setattr(gui, '_API_KEY', 'fixture')
+    key = {'X-API-Key': 'fixture'}
+    path = '/ws/canvas/active'
+    for headers in ({}, {**key, 'Origin': 'null'}):
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(path, headers=headers):
+            pytest.fail('Unexpected viewer')
+    tool = CanvasTool(session_id='active')
+    note = text_component('note', 'session content')
+    assert asyncio.run(tool.execute(components=[note], session_id='other')).error
+    assert asyncio.run(tool.execute(components=[note])).success
+    with client.websocket_connect('/ws/canvas/other', headers=key) as ws:
+        assert ws.receive_json()['components'] == []
+    with client.websocket_connect(path, headers=key) as ws:
+        assert ws.receive_json()['components'] == [note]
+        ws.send_text('invalid')
+        assert ws.receive_json()['message_type'] == 'error'
+        ws.send_json({'message_type': 'sync'})
+        assert ws.receive_json()['components'] == [note]
+    assert not server._connections
+
+
+def test_live_canvas_from_server_turn(page, monkeypatch):
+    from playwright.sync_api import expect
+
+    from app.canvas import CanvasServer, text_component
+    from app.llm.llm import LLM
+    from app.schema import Function, Message, ToolCall
+
+    monkeypatch.setattr('app.canvas.tool._global_canvas_server', CanvasServer())
+    actions = iter([
+        {'action': 'render', 'components': [text_component('note', 'First draft')]},
+        {'action': 'render', 'components': [text_component('note', '**Final** <b>literal</b>', markdown=True)]},
+        {'action': 'clear'},
+    ])
+
+    async def reply(self, messages, tools, **kwargs):
+        tool = next((m for m in reversed(messages) if m.role.value == 'tool'), None)
+        if tool:
+            return Message.assistant(tool.content)
+        assert any(t['function']['name'] == 'canvas' for t in tools)
+        call = Function(name='canvas', arguments=json.dumps(next(actions)))
+        return Message.assistant(tool_calls=[ToolCall(id=f'preview-{len(messages)}', function=call)])
+
+    monkeypatch.setattr(LLM, 'ask_tool', reply)
+
+    base = page.url.removesuffix('/gui')
+
+    def run(**params):
+        result = page.request.post(base + '/run/sync', data={'prompt': 'Update the live canvas', **params}).json()
+        assert 'Canvas' in result['output'], result
+        return result['session_id']
+
+    sid = run()
+    page.goto(base + '/canvas?session=' + sid)
+    expect(page.locator('#status')).to_contain_text('Live')
+    note = page.locator('#comp-note .text-content')
+    expect(note).to_have_text('First draft')
+    run(session_id=sid)
+    expect(note).to_have_text('Final <b>literal</b>')
+    expect(note.locator('strong')).to_have_text('Final')
+    expect(note.locator('b')).to_have_count(0)
+    page.reload()
+    expect(note).to_have_text('Final <b>literal</b>')
+    run(session_id=sid)
+    expect(page.locator('#empty-state')).to_be_visible()
+    expect(note).to_have_count(0)

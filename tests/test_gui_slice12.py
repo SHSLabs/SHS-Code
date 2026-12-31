@@ -98,6 +98,28 @@ def test_failed_move_keeps_source(client, monkeypatch):
     assert source.read_text() == 'file preview' and not Path('result.txt').exists()
 
 
+def test_project_removed_while_preview_open(page):
+    from playwright.sync_api import expect
+
+    button(page, 'Workspace').click()
+    page.select_option('#ws-project', 'alpha')
+    button(page, 'Artifacts').click()
+    button(page, REPORT).click()
+    expect(page.locator('#file-content')).to_have_text('file preview')
+    button(page, 'Agent').click()
+    Path('alpha').rename('beta')
+    button(page, 'Workspace').click()
+    expect(button(page, 'beta')).to_be_visible()
+    expect(page.locator('#ws-project')).to_have_value('.')
+    expect(page.locator('#file-content')).to_have_text('Select a file to view it.')
+    page.once('dialog', lambda d: d.accept('new.txt'))
+    button(page, 'New file').click()
+    page.fill('#file-editor', 'root file')
+    button(page, 'Save file').click()
+    expect(page.locator('#edit-status')).to_have_text('Saved')
+    assert Path('new.txt').read_text() == 'root file'
+
+
 def test_versions_browser(page):
     from playwright.sync_api import expect
 

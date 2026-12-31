@@ -86,6 +86,16 @@ def test_project_scope_and_artifacts(client, tmp_workspace):
     assert client.get('/workspace/overview?project=beta').json() == {'tasks': [], 'artifacts': []}
 
 
+def test_overview_limit_counts_files_not_directories(client):
+    folder = Path('beta/outputs')
+    folder.mkdir(parents=True)
+    for i in range(250):
+        (folder / str(i)).mkdir()
+    (folder / 'summary.txt').write_text('done')
+    data = client.get('/workspace/overview?project=beta').json()
+    assert data['artifacts'] == [{'path': 'beta/outputs/summary.txt', 'size': 4, 'task_id': None}]
+
+
 def test_repeated_artifact_links_are_request_scoped(client, gui, monkeypatch):
     from app.state import Journal
     from unittest.mock import Mock

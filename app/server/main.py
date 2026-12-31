@@ -233,16 +233,6 @@ db = SessionDB()
 _MAX_CANVAS_SESSIONS = 256
 canvas_chat_manager: OrderedDict = OrderedDict()
 
-# Lazy-init canvas server
-def _get_canvas_server():
-    from app.canvas.server import CanvasServer
-    srv = getattr(app.state, "canvas_server", None)
-    if srv is None:
-        srv = CanvasServer()
-        app.state.canvas_server = srv
-    return srv
-
-
 
 class StreamingSHSCode:
     """Wraps SHSCode agent with WebSocket event emission and unified session tracking.
@@ -334,7 +324,9 @@ class StreamingSHSCode:
         from app.agent.shscode import SHSCode
 
         if agent is None:
+            from app.canvas import CanvasTool
             agent = SHSCode(mode=self.mode, session_id=self.session_id)
+            agent.tools.add(CanvasTool(session_id=self.session_id))
             agent.disabled_mcp_servers = frozenset(disabled_mcp_servers)
             agent.gate.blocked_tools = self.blocked_tools
         if self.max_steps is not None:
@@ -730,10 +722,11 @@ async def workspace_overview(project: str = '.'):
             break
         output = folder / name
         if output.is_dir() and not output.is_symlink():
-            for item in sorted(output.iterdir())[:artifact_limit]:
+            for item in sorted(output.iterdir()):
                 if len(artifacts) >= artifact_limit:
                     break
-                record(item)
+                if not item.name.startswith('.') and not item.is_symlink() and item.is_file():
+                    record(item)
     return {'tasks': tasks, 'artifacts': list(artifacts.values())}
 
 
@@ -1711,7 +1704,9 @@ async def toggle_mcp(req: CapabilityToggle):
 @app.get("/tools")
 async def list_tools():
     from app.agent.shscode import SHSCode
+    from app.canvas import CanvasTool
     tools = SHSCode.builtin_tools()
+    tools.add(CanvasTool())
     try:
         schemas = tools.to_openai_schemas()
         from app.permissions.gate import PermissionGate
@@ -2086,95 +2081,15 @@ async def chat_websocket_endpoint(websocket: WebSocket, session_id: str):
 
 @app.websocket("/ws/canvas/{session_id}")
 async def canvas_websocket_endpoint(websocket: WebSocket, session_id: str):
-    """WebSocket endpoint for the live canvas viewer.
+    from app.canvas import get_canvas_server
 
-    Handles A2UI protocol messages: sync, update, clear, event.
-    Delegates to CanvasServer for state management.
-    """
     if not await _auth_ws(websocket):
         await websocket.close(code=4001)
         return
-
-    canvas_srv = _get_canvas_server()
-
-    # Use the canvas server's handler via its internal pattern
-    await websocket.accept()
-    # SHS Code FIX: registration now happens inside try/finally so a
-    # non-WebSocketDisconnect exception no longer leaks the connection entry.
-
-    # Register as a canvas connection
-    if session_id not in canvas_chat_manager:
-        # FIX: Enforce max sessions to prevent unbounded memory growth
-        while len(canvas_chat_manager) >= _MAX_CANVAS_SESSIONS:
-            oldest_sid, oldest_conns = canvas_chat_manager.popitem(last=False)
-            for old_ws in oldest_conns:
-                try:
-                    await old_ws.close()
-                except Exception:
-                    pass
-        canvas_chat_manager[session_id] = []
-    canvas_chat_manager[session_id].append(websocket)
-
-    logger.info("[Server] Canvas WebSocket connected: %s", session_id)
-
-    # Send initial state sync
-    # SHS Code FIX: get_state() used to run BEFORE the try/finally — an
-    # exception there leaked the registered connection until LRU eviction.
-    try:
-        state = await canvas_srv.get_state(session_id)
-        await websocket.send_text(json.dumps({
-            "message_type": "sync",
-            "session_id": session_id,
-            "components": state.get("components", []),
-        }))
-    except Exception as exc:
-        logger.error("[Server] Failed to send canvas sync: %s", exc)
-
-    try:
-        while True:
-            raw = await websocket.receive_text()
-            try:
-                msg = json.loads(raw)
-            except json.JSONDecodeError:
-                await websocket.send_text(json.dumps({
-                    "message_type": "error",
-                    "error": "Invalid JSON",
-                }))
-                continue
-
-            msg_type = msg.get("message_type", "")
-
-            if msg_type == "ping":
-                await websocket.send_text(json.dumps({"message_type": "pong"}))
-                continue
-
-            if msg_type == "sync":
-                state = await canvas_srv.get_state(session_id)
-                await websocket.send_text(json.dumps({
-                    "message_type": "sync",
-                    "session_id": session_id,
-                    "components": state.get("components", []),
-                }))
-                continue
-
-            if msg_type == "event":
-                # Forward events to registered handlers
-                from app.canvas.a2ui import event_from_dict
-                event = event_from_dict(msg)
-                logger.debug("[Server] Canvas event: %s -> %s", event.component_id, event.action)
-                # Events could trigger agent actions via canvas event handlers
-                continue
-
-            # Handle update/clear from the server-side (agent → viewer is via canvas_srv.update)
-
-    except WebSocketDisconnect:
-        logger.info("[Server] Canvas WebSocket disconnected: %s", session_id)
-    finally:
-        conns = canvas_chat_manager.get(session_id, [])
-        if websocket in conns:
-            conns.remove(websocket)
-        if not conns:
-            canvas_chat_manager.pop(session_id, None)
+    if not _trusted_gui_peer(websocket):
+        await websocket.close(code=1008)
+        return
+    await get_canvas_server().handle_viewer(websocket, session_id)
 
 
 def serve() -> None:

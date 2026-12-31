@@ -70,32 +70,21 @@ class CanvasServer:
         r = APIRouter(prefix="/ws/canvas", tags=["canvas"])
         r.add_websocket_route(
             "/{session_id}",
-            self._websocket_handler,
+            self.handle_viewer,
         )
         return r
 
-    async def _websocket_handler(self, websocket: WebSocket, session_id: str) -> None:
-        """Handle incoming WebSocket connections for a canvas session."""
+    async def handle_viewer(self, websocket: WebSocket, session_id: str) -> None:
         await websocket.accept()
         await self._connect(websocket, session_id)
-
-        # Send initial state sync
-        state = await self.get_state(session_id)
         try:
-            await websocket.send_text(json.dumps({
-                "message_type": MessageType.SYNC.value,
-                "session_id": session_id,
-                "components": state.get("components", []),
-            }))
-        except Exception as exc:
-            logger.error("[Canvas] Failed to send initial sync: %s", exc)
-
-        logger.info("[Canvas] Viewer connected to session %s", session_id)
-
-        try:
+            await self._sync(websocket, session_id)
             while True:
                 raw = await websocket.receive_text()
                 msg = parse_message(raw)
+                if not isinstance(msg, dict) or msg.get('message_type') == MessageType.ERROR.value:
+                    await websocket.send_json({'message_type': 'error', 'error': 'Invalid JSON'})
+                    continue
 
                 # Handle incoming events from the viewer
                 if msg.get("message_type") == MessageType.EVENT.value:
@@ -104,13 +93,7 @@ class CanvasServer:
                     await self._dispatch_event(event)
 
                 elif msg.get("message_type") == MessageType.SYNC.value:
-                    # Re-send current state
-                    state = await self.get_state(session_id)
-                    await websocket.send_text(json.dumps({
-                        "message_type": MessageType.SYNC.value,
-                        "session_id": session_id,
-                        "components": state.get("components", []),
-                    }))
+                    await self._sync(websocket, session_id)
 
                 elif msg.get("message_type") == "ping":
                     await websocket.send_text(json.dumps({"message_type": "pong"}))
@@ -126,29 +109,26 @@ class CanvasServer:
     # Connection management
     # ------------------------------------------------------------------
 
-    async def _connect(self, ws: WebSocket, session_id: str) -> None:
-        """Register a new WebSocket connection for a session.
+    async def _sync(self, websocket: WebSocket, session_id: str) -> None:
+        state = await self.get_state(session_id)
+        await websocket.send_json({
+            'message_type': MessageType.SYNC.value,
+            'session_id': session_id,
+            'components': state['components'],
+        })
 
-        v3.1: enforces the configured max_sessions cap — session state grew
-        unboundedly (one entry per distinct session_id ever seen, forever)."""
+    def _session(self, session_id: str) -> dict[str, Any]:
+        if session_id not in self._sessions:
+            if len(self._sessions) >= self._max_sessions:
+                self._sessions.pop(next(iter(self._sessions)))
+            now = time.time()
+            self._sessions[session_id] = {'components': [], 'created_at': now, 'updated_at': now}
+        return self._sessions[session_id]
+
+    async def _connect(self, ws: WebSocket, session_id: str) -> None:
         async with self._lock:
-            if session_id not in self._connections:
-                self._connections[session_id] = []
-                # Initialize session state
-                if session_id not in self._sessions:
-                    # v3.1: LRU eviction at the cap (state only; live
-                    # connections are untouched — they re-register on use).
-                    while len(self._sessions) >= self._max_sessions:
-                        oldest = next(iter(self._sessions))
-                        if oldest == session_id:
-                            break
-                        self._sessions.pop(oldest, None)
-                    self._sessions[session_id] = {
-                        "components": [],
-                        "created_at": time.time(),
-                        "updated_at": time.time(),
-                    }
-            self._connections[session_id].append(ws)
+            self._session(session_id)
+            self._connections.setdefault(session_id, []).append(ws)
 
     async def _disconnect(self, ws: WebSocket, session_id: str) -> None:
         """Unregister a WebSocket connection."""
@@ -226,15 +206,7 @@ class CanvasServer:
             Updated canvas state.
         """
         async with self._lock:
-            # Ensure session exists
-            if session_id not in self._sessions:
-                self._sessions[session_id] = {
-                    "components": [],
-                    "created_at": time.time(),
-                    "updated_at": time.time(),
-                }
-
-            state = self._sessions[session_id]
+            state = self._session(session_id)
 
             if clear_first:
                 state["components"] = []

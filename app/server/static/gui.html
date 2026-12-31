@@ -1967,7 +1967,11 @@ LOADERS.workspace = async () => {
   selector.replaceChildren(new Option('All files', '.'));
   for (const item of data.entries.filter(e => e.dir)) selector.add(new Option(item.name, item.path));
   selector.value = selected;
-  if (!selector.value) selector.value = '.';
+  if (!selector.value) {
+    selector.value = projectPath = '.';
+    $('file-filter').value = '';
+    if (!savingFile && !dirtyFile()) showFile(null);
+  }
   loadDir(selector.value, $('file-tree'), selector.value === '.' ? data : null);
   wsShowTab(workspaceTab);
   wsUpdateChangesBadge();

@@ -340,19 +340,18 @@ function getApiUrl() {
 function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;');
 }
 
 function renderMarkdown(text) {
-  // Simple markdown rendering (basic support)
-  return text
+  return escapeHtml(text)
     .replace(/^### (.+)$/gm, '<h3>$1</h3>')
     .replace(/^## (.+)$/gm, '<h2>$1</h2>')
     .replace(/^# (.+)$/gm, '<h1>$1</h1>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
     .replace(/`(.+?)`/g, '<code>$1</code>')
-    .replace(/^> (.+)$/gm, '<blockquote>$1</blockquote>')
+    .replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>')
     .replace(/^- (.+)$/gm, '<li>$1</li>')
     .replace(/^\d+\. (.+)$/gm, '<li>$1</li>')
     .replace(/\n\n/g, '</p><p>')
@@ -364,7 +363,7 @@ function connectCanvas() {
   const statusEl = document.getElementById('status');
   const apiKey = new URLSearchParams(window.location.search).get('api_key') || '';
 
-  let url = `${getApiUrl()}/ws/canvas/${sessionId}`;
+  let url = `${getApiUrl()}/ws/canvas/${encodeURIComponent(sessionId)}`;
   if (apiKey) {
     url += `?api_key=${encodeURIComponent(apiKey)}`;
   }
@@ -407,6 +406,7 @@ function connectCanvas() {
 function handleCanvasMessage(msg) {
   switch (msg.message_type) {
     case 'sync':
+      clearCanvas();
       renderComponents(msg.components || []);
       break;
 
@@ -480,8 +480,8 @@ function renderComponents(components) {
   components.forEach(comp => {
     const existing = document.getElementById(`comp-${comp.id}`);
     if (existing) {
-      // Update existing component
-      renderComponentContent(existing, comp);
+      existing.querySelector('.card-type').textContent = comp.component_type || 'unknown';
+      renderComponentContent(existing.querySelector('.component-content'), comp);
     } else {
       // Create new component card
       const card = document.createElement('div');
@@ -660,7 +660,7 @@ function renderButton(container, compId, buttonData) {
   const data = buttonData.data || {};
 
   container.innerHTML = `
-    <button class="canvas-button ${style}" data-comp-id="${escapeHtml(compId)}" data-action="${escapeHtml(action)}">
+    <button class="canvas-button ${escapeHtml(style)}" data-comp-id="${escapeHtml(compId)}" data-action="${escapeHtml(action)}">
       ${escapeHtml(label)}
     </button>
   `;
