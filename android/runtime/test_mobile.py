@@ -8,6 +8,15 @@ from pathlib import Path
 from bridge import Bridge, PROGRAMS
 
 
+def test_git_panel(monkeypatch):
+    from app.server import main as api
+    out = io.StringIO()
+    monkeypatch.setattr(api, 'git_status', lambda: {'branch': 'main'})
+    asyncio.run(Bridge(out).handle({'op': 'git'}))
+    panel = json.loads(out.getvalue())
+    assert panel['name'] == 'git' and panel['data'] == {'branch': 'main'}
+
+
 def test_shell_format_and_redaction():
     from bridge import Terminal
     import pyte

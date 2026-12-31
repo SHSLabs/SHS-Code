@@ -28,6 +28,20 @@ def _run(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     )
 
 
+def test_installer_includes_core_dependencies():
+    import tomllib
+    project = tomllib.loads((REPO_ROOT / 'pyproject.toml').read_text())['project']
+    requirements = (REPO_ROOT / 'requirements.txt').read_text().splitlines()
+    assert set(project['dependencies']) <= set(requirements)
+
+
+def test_compose_service_entrypoints():
+    import yaml
+    services = yaml.safe_load((REPO_ROOT / 'docker-compose.yml').read_text())['services']
+    assert services['server']['entrypoint'][:2] == ['python', 'run_server.py']
+    assert services['multi-agent']['entrypoint'] == ['python', 'run_multi_agent.py']
+
+
 def test_initial_cli_config_observes_flags(tmp_path):
     # Use a fresh interpreter: earlier tests may already have imported the logger.
     script = '''

@@ -8,13 +8,17 @@ anthropic>=0.28
 aiohttp>=3.9
 rich>=13.0
 prompt_toolkit>=3.0
+fastapi>=0.111
+uvicorn>=0.30
+websockets>=12.0
+cryptography>=42
 
 # ── Optional: install extras as needed ────────────────────────────────────────
 # pip install shscode[browser]  or  pip install -e ".[browser]"
 #
 # browser  = playwright>=1.44  crawl4ai>=0.3
 # search   = duckduckgo-search>=6.2
-# server   = fastapi>=0.111  uvicorn[standard]>=0.30
+# server   = uvicorn[standard]>=0.30
 # cli      = rich>=13.0  prompt_toolkit>=3.0
 # cron     = croniter>=2.0
 # ollama   = ollama>=0.2.0

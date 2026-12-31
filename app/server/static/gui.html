@@ -2105,9 +2105,10 @@ function wsShowFileDiff(f) {
   c.classList.remove('empty');
   c.innerHTML = '';
   // line-number tracking for old/new sides
-  let oldNo = 0, newNo = 0;
+  let oldNo = 0, newNo = 0, inHunk = false;
   (f.diff || '').split('\n').forEach(line => {
     if (line.startsWith('@@')) {
+      inHunk = true;
       const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
       if (m) { oldNo = parseInt(m[1], 10); newNo = parseInt(m[2], 10); }
       const h = document.createElement('div');
@@ -2115,7 +2116,7 @@ function wsShowFileDiff(f) {
       c.appendChild(h); return;
     }
     if (line.startsWith('diff --git') || line.startsWith('index ') ||
-        line.startsWith('--- ') || line.startsWith('+++ ') ||
+        (!inHunk && (line.startsWith('--- ') || line.startsWith('+++ '))) ||
         line.startsWith('new file') || line.startsWith('deleted file') ||
         line.startsWith('old mode') || line.startsWith('new mode') ||
         line.startsWith('similarity') || line.startsWith('rename ')) {

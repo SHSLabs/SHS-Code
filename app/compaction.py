@@ -66,6 +66,15 @@ _CREATE_RX = re.compile(
     r"([\w./\\-]+\.[\w]+)", re.IGNORECASE)
 
 
+_STATE_PREFIX = '[COMPACTED CONTEXT — SHS Code structured state]\n'
+_SECTIONS = {
+    'IMPORTANT USER REQUIREMENTS': 'requirements', 'PROJECT FACTS': 'facts',
+    'ARCHITECTURE': 'architecture', 'DECISIONS': 'decisions', 'FILES': 'files',
+    'CHANGES': 'changes', 'ERRORS ENCOUNTERED (unresolved info preserved)': 'errors',
+    'TEST RESULTS': 'test_results', 'TASK STATE': 'task_state', 'PLAN': 'plan',
+}
+
+
 def _is_user_requirement(m: dict) -> bool:
     if m.get("role") != "user":
         return False
@@ -103,6 +112,16 @@ def extract_structured(messages: List[dict],
                             out["files"].append(str(args[k]))
                 except Exception:
                     pass
+            continue
+        if role == 'user' and content.startswith(_STATE_PREFIX):
+            section = None
+            for line in content.splitlines():
+                if line.endswith(':') and line[:-1] in _SECTIONS:
+                    section = _SECTIONS[line[:-1]]
+                elif section and line.startswith('  - '):
+                    out.setdefault(section, []).append(line[4:])
+                elif section and line.startswith('    ') and out.get(section):
+                    out[section][-1] += '\n' + line[4:]
             continue
         if role == "user" and _is_user_requirement(m):
             if len(content) > 12 and content.lower() not in ("ok", "yes", "no", "continue"):
@@ -157,7 +176,7 @@ def build_compact_state(extracted: Dict[str, List[str]],
         if not items:
             return ""
         lines = [f"{title}:"]
-        lines += [f"  - {i}" for i in items[:15]]
+        lines += ['  - ' + item.replace('\n', '\n    ') for item in items[:15]]
         return "\n".join(lines)
 
     parts = [
@@ -165,16 +184,7 @@ def build_compact_state(extracted: Dict[str, List[str]],
         "This block replaces older messages. Treat it as authoritative",
         "operational state, not as a lossy summary.",
         "",
-        sec("IMPORTANT USER REQUIREMENTS", "requirements"),
-        sec("PROJECT FACTS", "facts"),
-        sec("ARCHITECTURE", "architecture"),
-        sec("DECISIONS", "decisions"),
-        sec("FILES", "files"),
-        sec("CHANGES", "changes"),
-        sec("ERRORS ENCOUNTERED (unresolved info preserved)", "errors"),
-        sec("TEST RESULTS", "test_results"),
-        sec("TASK STATE", "task_state"),
-        sec("PLAN", "plan"),
+        *(sec(title, key) for title, key in _SECTIONS.items()),
     ]
     parts = [p for p in parts if p]
     parts.append("")
@@ -242,8 +252,7 @@ def compact_messages(messages: List[dict], keep_last: int = 6,
     # for that provider; (b) providers reject mid-conversation system blocks
     # less predictably than user blocks.
     state_msg = {"role": "user",
-                 "content": "[COMPACTED CONTEXT — SHS Code structured state]\n"
-                            + build_compact_state(extracted, recent)}
+                 "content": _STATE_PREFIX + build_compact_state(extracted, recent)}
 
     # SHS Code FIX (orphaned tool messages): the verbatim tail can START with
     # a tool result whose parent assistant (with tool_calls) was compacted

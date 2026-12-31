@@ -440,6 +440,8 @@ class Bridge:
             if self.job and not self.job.done():
                 raise ValueError('Finish or stop the current run first')
             self.job = asyncio.create_task(self.work(req))
+        elif op == 'git':
+            self.send('panel', name=op, data=await asyncio.to_thread(api.git_status))
         elif op == 'sessions':
             self.send('sessions', **await api.list_sessions(500))
         elif op == 'history':
@@ -470,7 +472,7 @@ class Bridge:
         else:
             from app.server.messaging_routes import messaging_channels
             views = {'tasks': api.list_journal_tasks, 'runs': api.list_detached_runs, 'memory': api.memory_view,
-                     'git': api.git_status, 'diff': api.workspace_diff, 'logs': api.logs_recent,
+                     'diff': api.workspace_diff, 'logs': api.logs_recent,
                      'tools': api.list_tools, 'config': api.get_config, 'channels': messaging_channels}
             self.send('panel', name=op, data=await views[op]())
 

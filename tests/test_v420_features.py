@@ -188,6 +188,20 @@ class TestWorkspaceDiffEndpoint:
         assert untracked["status"] == "??"
         assert "brand new" in untracked["diff"]
 
+    def test_metadata_and_line_counts(self, diff_client, git_repo):
+        (git_repo / 'empty').touch()
+        (git_repo / 'image.bin').write_bytes(b'\x00\xff')
+        subprocess.run(['git', 'add', 'image.bin'], cwd=git_repo, check=True)
+        subprocess.run(['git', 'mv', 'a.txt', 'new file.txt'], cwd=git_repo, check=True)
+        staged = {f['path']: f for f in diff_client.get('/workspace/diff?mode=staged').json()['files']}
+        assert staged['image.bin']['binary']
+        assert staged['new file.txt']['status'].startswith('R')
+        (git_repo / 'new file.txt').write_text('++ b/not-a-header\n')
+        work = {f['path']: f for f in diff_client.get('/workspace/diff').json()['files']}
+        assert work['new file.txt']['additions'] == 1
+        assert work['empty']['additions'] == 0
+        assert work['untracked.txt']['additions'] == 1
+
     def test_staged_diff(self, diff_client):
         r = diff_client.get("/workspace/diff?mode=staged")
         body = r.json()

@@ -157,7 +157,8 @@ class TaskQueue:
         self._all_conns: list[sqlite3.Connection] = []
         self._conn_registry_lock = threading.Lock()
         # FIX: Track recently submitted task prompts for deduplication.
-        self._recent_prompts: dict[str, float] = {}  # prompt_hash -> submit_time
+        self._recent_prompts: dict[str, tuple[str, float]] = {}
+        self._submit_lock = asyncio.Lock()
         self._dedup_window_s: int = 60  # 60-second dedup window
         self._closed = False
         self._init_db()
@@ -245,28 +246,21 @@ class TaskQueue:
         """
         import hashlib
         prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
-        now = time.time()
-        # Check for duplicate
-        existing_id = self._recent_prompts.get(prompt_hash)
-        if existing_id:
-            existing = await self._load(existing_id)
-            if existing and existing.status == TaskStatus.QUEUED:
-                logger.info(f"[TaskQueue] Duplicate task detected, returning existing: {existing_id}")
-                return existing
-        # Prune old entries from dedup cache
-        self._recent_prompts = {
-            k: v for k, v in self._recent_prompts.items()
-            if now - v < self._dedup_window_s
-        }
+        async with self._submit_lock:
+            now = time.monotonic()
+            self._recent_prompts = {
+                key: entry for key, entry in self._recent_prompts.items()
+                if now - entry[1] < self._dedup_window_s
+            }
+            if entry := self._recent_prompts.get(prompt_hash):
+                existing = await self._load(entry[0])
+                if existing and existing.status == TaskStatus.QUEUED:
+                    return existing
 
-        task = TaskEntry(
-            prompt=prompt,
-            status=TaskStatus.QUEUED,
-            priority=priority,
-            metadata=metadata or {},
-        )
-        await self._save(task)
-        self._recent_prompts[prompt_hash] = task.id
+            task = TaskEntry(prompt=prompt, status=TaskStatus.QUEUED,
+                             priority=priority, metadata=metadata or {})
+            await self._save(task)
+            self._recent_prompts[prompt_hash] = (task.id, now)
         logger.info(f"[TaskQueue] Submitted task {task.id}: {prompt[:80]}...")
         return task
 

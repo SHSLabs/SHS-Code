@@ -60,6 +60,18 @@ def test_skill_suggest_after_threshold(tmp_path):
     assert engine.should_suggest_skill(10)
 
 
+def test_builtin_skill_is_immutable(tmp_path):
+    engine = _fresh_engine(tmp_path)
+    engine.list_skills()
+    skill = engine.create('fixture', 'example', 'original')
+    skill.level = 'builtin'
+    original = skill.path.read_bytes()
+    assert engine.patch('fixture', content='replacement') is None
+    assert not engine.delete('fixture')
+    assert engine.get('fixture').content == 'original'
+    assert skill.path.read_bytes() == original
+
+
 def test_builtin_skills_load():
     import app.skills.skill_engine as se
     se._engine = None

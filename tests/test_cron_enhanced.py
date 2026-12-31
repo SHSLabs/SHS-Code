@@ -112,6 +112,19 @@ def test_scheduler_remove_job(tmp_path, monkeypatch):
     assert scheduler.remove_job("nonexistent") is False
 
 
+def test_cli_trigger_executes_once(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.cron import main
+    monkeypatch.setenv('SHSCODE_CRON_FILE', str(tmp_path / 'jobs.yaml'))
+    CronScheduler().add_job('daily', 'Daily', '0 0 * * *', 'check')
+    run = AsyncMock(return_value=True)
+    monkeypatch.setattr(CronScheduler, '_run_job', run)
+    monkeypatch.setattr('sys.argv', ['shscode-cron', '--trigger', 'daily'])
+    main()
+    run.assert_awaited_once()
+    assert run.await_args.args[0].job_id == 'daily'
+
+
 def test_scheduler_trigger_job(tmp_path, monkeypatch):
     import time
     monkeypatch.setenv("SHSCODE_CRON_FILE", str(tmp_path / "test_cron.yaml"))

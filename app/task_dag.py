@@ -11,8 +11,8 @@ Node statuses:  pending | ready | active | completed | failed |
 Rules enforced:
   - a dependent task can NOT be marked completed before its dependencies
     are actually completed (spec §6) — complete() raises/refuses instead
-  - ready nodes = all dependencies completed
-  - blocked nodes = at least one dependency failed/skipped
+  - ready nodes = all dependencies completed or explicitly skipped
+  - blocked nodes = at least one dependency failed or missing
   - smart prioritization (spec §8): order by
       (a) dependency unlock value (how many nodes this unblocks),
       (b) user priority (lower number = more important),
@@ -90,6 +90,7 @@ class TaskGraph:
                     updated_at=r.get("updated_at") or time.time())
         except Exception as e:
             logger.debug(f"[TaskGraph] load failed: {e}")
+        self._recompute_statuses()
         return self
 
     async def _persist(self, node: TaskNode) -> None:
@@ -137,22 +138,9 @@ class TaskGraph:
         node = self._nodes.get(node_id)
         if not node:
             return False, f"node {node_id} not found"
-        # v4.0.1 (mission §3 — strict dependency semantics): a node may only
-        # be marked completed when EVERY dependency reached a terminal,
-        # successful-or-explicitly-skipped state (completed | skipped).
-        # The old code silently auto-completed ACTIVE/RETRYABLE dependencies
-        # when their successor completed — a dependency whose work never
-        # finished was reported as done. That is exactly the fake-completion
-        # pathology this version removes: finish, recover, or explicitly
-        # skip the dependency first.
-        unmet = [
-            d for d in node.depends_on
-            if self._nodes.get(d)
-            and self._nodes[d].status not in ("completed", "skipped")
-        ]
+        unmet = self._unmet(node)
         if unmet:
-            unfinished = ", ".join(
-                f"{d} ({self._nodes[d].status})" for d in unmet)
+            unfinished = ', '.join(f'{d} ({status})' for d, status in unmet.items())
             return False, (
                 f"cannot complete '{node.title}': dependencies not finished: "
                 f"{unfinished}. Complete them (or mark them skipped if truly "
@@ -166,7 +154,9 @@ class TaskGraph:
         node = self._nodes.get(node_id)
         if not node:
             return False, f"node {node_id} not found"
-        if node.status not in ("pending", "ready", "retryable", "active"):
+        if self._unmet(node):
+            return False, f"cannot start '{node.title}': dependencies not finished"
+        if node.status not in ('ready', 'retryable', 'active'):
             return False, f"node '{node.title}' is {node.status} — cannot start"
         node.status = "active"
         node.attempts += 1
@@ -206,6 +196,7 @@ class TaskGraph:
             node.files = list(changes["files"])
         if "depends_on" in changes and changes["depends_on"] is not None:
             node.depends_on = [d for d in changes["depends_on"] if d != node_id]
+            self._recompute_statuses()
         if "add_files" in changes and changes["add_files"]:
             node.files = list(dict.fromkeys(node.files + list(changes["add_files"])))
         await self._persist(node)
@@ -215,25 +206,23 @@ class TaskGraph:
     # Derived state
     # ------------------------------------------------------------------
 
+    def _unmet(self, node: TaskNode) -> dict[str, str]:
+        return {d: self._nodes[d].status if d in self._nodes else 'missing'
+                for d in node.depends_on
+                if d not in self._nodes or self._nodes[d].status not in ('completed', 'skipped')}
+
     def _recompute_statuses(self) -> None:
-        """pending -> ready/blocked based on dependencies (never overrides
-        terminal/manual states)."""
         for node in self._nodes.values():
-            if node.status not in ("pending",):
+            if node.status not in ('pending', 'ready', 'blocked', 'retryable'):
                 continue
-            deps = [self._nodes.get(d) for d in node.depends_on]
-            if not deps:
-                node.status = "ready"
-            elif all(d and d.status == "completed" for d in deps):
-                node.status = "ready"
-            elif any(d and d.status in ("failed", "skipped") for d in deps):
-                node.status = "blocked"
-        # blocked nodes whose deps later completed become ready again
-        for node in self._nodes.values():
-            if node.status == "blocked":
-                deps = [self._nodes.get(d) for d in node.depends_on]
-                if all(d and d.status == "completed" for d in deps):
-                    node.status = "ready"
+            unmet = self._unmet(node)
+            if not unmet:
+                if node.status != 'retryable':
+                    node.status = 'ready'
+            elif any(s in ('failed', 'missing') for s in unmet.values()):
+                node.status = 'blocked'
+            else:
+                node.status = 'pending'
 
     def nodes(self) -> List[TaskNode]:
         return list(self._nodes.values())
@@ -268,18 +257,16 @@ class TaskGraph:
         """Smart execution order (spec §8). Never includes completed/failed."""
         self._recompute_statuses()
         candidates = [n for n in self._nodes.values()
-                      if n.status in ("ready", "retryable", "active", "pending")]
+                      if n.status in ('ready', 'retryable', 'active') and not self._unmet(n)]
 
         def sort_key(n: TaskNode) -> Tuple:
             active_penalty = 0 if n.status == "active" else 1
-            pending_penalty = 0 if n.status in ("ready", "retryable", "active") else 1
             return (
                 active_penalty,                     # currently active first
                 -self._unlock_value(n),             # unblock the most nodes
                 n.priority,                         # user priority 1..7
                 n.attempts,                         # fewer failures first
                 n.created_at,                       # age: older first
-                pending_penalty,
             )
 
         return sorted(candidates, key=sort_key)

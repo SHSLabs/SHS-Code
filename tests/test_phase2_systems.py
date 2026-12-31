@@ -122,6 +122,16 @@ class TestCompaction:
         assert "ERRORS ENCOUNTERED" in state
         assert "TASK STATE" in state
 
+    def test_repeated_compaction_merges_state(self):
+        from app.compaction import compact_messages
+        first, _ = compact_messages(self._messages(), keep_last=3, plan_text='old plan')
+        second, report = compact_messages(first + self._messages()[-3:], keep_last=3, plan_text='new plan')
+        assert report['extracted']['requirements'] == [
+            'Build JWT auth and ensure tests pass', 'also handle refresh tokens']
+        assert report['extracted']['test_results'] == ['12 passed / 2 failed']
+        assert report['extracted']['plan'] == ['new plan']
+        assert second[1]['content'].count('SHS CODE COMPACTED STATE') == 1
+
     def test_small_context_skipped(self):
         from app.compaction import compact_messages
         new, report = compact_messages(self._messages()[:3], keep_last=6)

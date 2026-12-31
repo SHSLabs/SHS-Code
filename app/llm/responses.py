@@ -90,7 +90,8 @@ def completion(data, reasoning):
                               'encrypted_content': item['encrypted_content']})
         elif kind == 'function_call':
             call_id = item.get('call_id')
-            if not call_id or call_id in seen or not item.get('name') or item.get('status') == 'incomplete':
+            if (not call_id or call_id in seen or not item.get('name')
+                    or item.get('status', 'completed') != 'completed'):
                 raise NonRetryableError('Invalid Responses function call')
             seen.add(call_id)
             arguments = item.get('arguments') or '{}'
@@ -115,6 +116,7 @@ def completion(data, reasoning):
 
 async def stream(events, on_delta, reasoning):
     items, parts, ids = {}, {}, {}
+    text = {}
     async for event in events:
         if event is None:
             break
@@ -124,8 +126,11 @@ async def stream(events, on_delta, reasoning):
         index = event.get('output_index', ids.get(event.get('item_id'), 0))
         if kind in ('response.output_text.delta', 'response.refusal.delta'):
             fragment = event['delta']
-            parts.setdefault(index, []).append(fragment)
+            text.setdefault(index, {}).setdefault(event.get('content_index', 0), []).append(fragment)
             on_delta(fragment)
+        elif kind in ('response.output_text.done', 'response.refusal.done'):
+            value = event['text'] if kind == 'response.output_text.done' else event['refusal']
+            text.setdefault(index, {})[event.get('content_index', 0)] = [value]
         elif kind in ('response.output_item.added', 'response.output_item.done'):
             item = event['item']
             items[index] = item
@@ -143,13 +148,14 @@ async def stream(events, on_delta, reasoning):
             data = event.get('response') or {}
             if not data.get('output'):
                 output = []
-                for i in sorted(items.keys() | parts.keys()):
+                for i in sorted(items.keys() | parts.keys() | text.keys()):
                     item = items.get(i, {'type': 'message'})
                     if item['type'] == 'function_call':
                         if not item.get('arguments'):
                             item['arguments'] = ''.join(parts.get(i, []))
                     elif item['type'] == 'message' and not item.get('content'):
-                        item['content'] = [{'type': 'output_text', 'text': ''.join(parts.get(i, []))}]
+                        item['content'] = [{'type': 'output_text', 'text': ''.join(fragments)}
+                                           for _, fragments in sorted(text.get(i, {}).items())]
                     output.append(item)
                 data['output'] = output
             return completion(data, reasoning)

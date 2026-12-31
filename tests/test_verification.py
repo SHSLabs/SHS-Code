@@ -59,6 +59,17 @@ class TestVerificationExecution:
         labels = [r["label"] for r in report["results"]]
         assert any("py-compile" in l for l in labels)
 
+    def test_failing_pytest_exit_propagates(self, py_project, monkeypatch):
+        import os
+        import sys
+        from pathlib import Path
+        monkeypatch.setenv('PATH', str(Path(sys.executable).parent) + os.pathsep + os.environ['PATH'])
+        (py_project / 'tests/test_core.py').write_text('def test_bad(): assert False\n')
+        report = asyncio.run(VerificationEngine(py_project).verify(kinds=['test']))
+        result, = report['results']
+        assert report['ok'] is False and result['exit_code'] == 1
+        assert '1 failed' in result['output']
+
     def test_failing_project_detected(self, py_project):
         (py_project / "pkg" / "broken.py").write_text("def broken(:\n    pass\n")
         ve = VerificationEngine(py_project)

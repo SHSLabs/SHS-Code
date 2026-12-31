@@ -209,10 +209,11 @@ class AsyncFIFOLock:
         try:
             await future
         except asyncio.CancelledError:
-            # If we were cancelled while waiting, remove ourselves
-            # from the queue and pass the lock to the next waiter
-            # if we were at the head.
-            self._remove_from_queue(future)
+            if future.cancelled():
+                self._remove_from_queue(future)
+            else:
+                # release() already granted ownership before this task resumed.
+                self.release()
             raise
 
     def release(self) -> None:

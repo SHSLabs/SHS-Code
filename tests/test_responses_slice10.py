@@ -173,6 +173,33 @@ async def test_incomplete_or_invalid_responses_fail_closed(endpoint, reply):
     assert len(requests) == 1 and requests[0][0] == '/v1/responses'
 
 
+@pytest.mark.parametrize('status', ['failed', 'in_progress', 'cancelled'])
+async def test_nonterminal_call_is_never_executed(endpoint, status):
+    url, requests, replies = endpoint
+    replies.append({'output': [dict(CALL, status=status)]})
+    client = UniversalClient(url, 'local', 'gpt-6.3-astra')
+    try:
+        with pytest.raises(NonRetryableError):
+            await client.chat([], TOOLS)
+    finally:
+        await client.cleanup()
+    assert len(requests) == 1
+
+
+async def test_responses_done_events_without_snapshot(endpoint):
+    url, _, replies = endpoint
+    replies.append([
+        ('response.output_item.added', {'output_index': 0, 'item': {'type': 'message', 'content': []}}),
+        ('response.output_text.done', {'output_index': 0, 'text': 'complete'}),
+        ('response.completed', {'response': {'status': 'completed'}})])
+    client = UniversalClient(url, 'local', 'gpt-6.3-astra')
+    try:
+        data = await client.chat([], on_delta=lambda _: None)
+        assert data['choices'][0]['message']['content'] == 'complete'
+    finally:
+        await client.cleanup()
+
+
 async def test_explicit_chat_no_probe_or_stream(endpoint):
     url, requests, replies = endpoint
     replies.append(web.Response(status=404))

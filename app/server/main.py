@@ -1022,29 +1022,25 @@ def _parse_unified_diff(raw: str) -> dict:
         additions = deletions = 0
         binary = False
 
+    in_hunk = False
     for line in raw.splitlines():
-        if line.startswith("diff --git "):
+        if line.startswith('diff --git '):
             _flush()
-            current_lines = [line]
-        elif line.startswith("+++ b/"):
-            # rename/copy targets show "+++ b/<new>"; plain files too
-            current_path = line[6:].strip() or current_path
-            current_lines.append(line)
-        elif line.startswith("+++ /dev/null"):
-            # deleted file: the path only appears in the "--- a/" header
-            current_lines.append(line)
-        elif line.startswith("--- a/"):
-            if current_path is None:
-                current_path = line[6:].strip()
-            current_lines.append(line)
-        elif current_path is not None or current_lines:
-            if line.startswith("Binary files") or line.startswith("GIT binary patch"):
-                binary = True
-            if line.startswith("+") and not line.startswith("+++"):
-                additions += 1
-            elif line.startswith("-") and not line.startswith("---"):
-                deletions += 1
-            current_lines.append(line)
+            in_hunk = False
+            # Binary and mode-only changes have no +++ header.
+            current_path = line.partition(' b/')[2] or None
+        elif line.startswith('@@ '):
+            in_hunk = True
+        elif in_hunk:
+            additions += line.startswith('+')
+            deletions += line.startswith('-')
+        elif line.startswith(('+++ b/', '--- a/')):
+            current_path = line[6:].rstrip('\t')
+        elif line.startswith(('rename to ', 'copy to ')):
+            current_path = line.split(' to ', 1)[1]
+        elif line.startswith(('Binary files', 'GIT binary patch')):
+            binary = True
+        current_lines.append(line)
     _flush()
     return files
 
@@ -1078,11 +1074,14 @@ async def workspace_diff(mode: str = "unstaged", max_bytes: int = 200000):
 
     # statuses via porcelain (XY codes) — untracked = "??"
     statuses: dict = {}
-    porcelain = _run(["git", "status", "--porcelain"])
+    porcelain = _run(['git', 'status', '--porcelain', '-z'])
     if porcelain is not None:
-        for line in porcelain.splitlines():
-            if len(line) >= 4:
-                statuses[line[3:].strip().strip('"')] = line[:2].strip()
+        entries = iter(porcelain.split('\0'))
+        for entry in entries:
+            if len(entry) >= 4:
+                statuses[entry[3:]] = entry[:2].strip()
+                if 'R' in entry[:2] or 'C' in entry[:2]:
+                    next(entries, None)
 
     args = _WS_DIFF_MODES[mode]
     if mode == 'head' and not _run(['git', 'rev-parse', '--verify', 'HEAD']):
@@ -1113,13 +1112,14 @@ async def workspace_diff(mode: str = "unstaged", max_bytes: int = 200000):
                     continue
                 with open(path, "r", errors="replace") as f:
                     content = f.read(20000)
-                body = "".join(f"+{l}\n" for l in content.splitlines())
+                lines = content.splitlines()
+                body = ''.join(f'+{line}\n' for line in lines)
                 parsed[path] = {
                     "diff": (f"diff --git a/{path} b/{path}\n"
                              f"new file mode 100644\n--- /dev/null\n"
-                             f"+++ b/{path}\n@@ -0,0 +1,{content.count(chr(10)) + 1} @@\n"
+                             f"+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n"
                              + body).rstrip("\n"),
-                    "additions": content.count("\n") + 1,
+                    "additions": len(lines),
                     "deletions": 0, "binary": False}
             except OSError:
                 continue
@@ -1131,16 +1131,12 @@ async def workspace_diff(mode: str = "unstaged", max_bytes: int = 200000):
     for path in sorted(parsed):
         info = parsed[path]
         st = statuses.get(path, "M")
-        if info["additions"] or info["deletions"] or st == "??":
-            chunk = info["diff"][:budget]
-            budget -= len(chunk)
-            truncated = truncated or len(chunk) < len(info["diff"])
-            files.append({"path": path, "status": st,
-                          "additions": info["additions"],
-                          "deletions": info["deletions"],
-                          "binary": info["binary"], "diff": chunk})
-            total_add += info["additions"]
-            total_del += info["deletions"]
+        chunk = info['diff'][:budget]
+        budget -= len(chunk)
+        truncated = truncated or len(chunk) < len(info['diff'])
+        files.append({**info, 'path': path, 'status': st, 'diff': chunk})
+        total_add += info['additions']
+        total_del += info['deletions']
         if budget <= 0:
             truncated = True
             break

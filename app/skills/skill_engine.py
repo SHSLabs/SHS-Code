@@ -339,7 +339,7 @@ class SkillEngine:
               description: Optional[str] = None, version: Optional[str] = None) -> Optional[Skill]:
         self._ensure_loaded()
         skill = self._skills.get(name)
-        if not skill:
+        if not skill or skill.level == 'builtin':
             return None
         if content is not None:
             skill.content = content
@@ -353,13 +353,7 @@ class SkillEngine:
         return skill
 
     def delete(self, name: str) -> bool:
-        self._ensure_loaded()
-        skill = self._skills.pop(name, None)
-        if skill and skill.path and skill.path.exists():
-            skill.path.unlink()
-            logger.info(f"[SkillEngine] Deleted skill: {name}")
-            return True
-        return bool(skill)
+        return self.remove(name)
 
     # v4.0.0 audit FIX: stopwords (a/with/write/...) tied every skill at
     # overlap=1 and buried the right skill. Filter stopwords, weight

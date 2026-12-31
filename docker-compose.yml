@@ -44,7 +44,7 @@ services:
       target: runtime
     image: shscode:latest
     container_name: shscode-server
-    command: ["python", "run_server.py", "--host", "0.0.0.0", "--port", "8765"]
+    entrypoint: ["python", "run_server.py", "--host", "0.0.0.0", "--port", "8765"]
     ports:
       - "8765:8765"
     volumes:
@@ -73,7 +73,7 @@ services:
       target: runtime
     image: shscode:latest
     container_name: shscode-multi
-    command: ["python", "run_multi_agent.py"]
+    entrypoint: ["python", "run_multi_agent.py"]
     stdin_open: true
     tty: true
     volumes:

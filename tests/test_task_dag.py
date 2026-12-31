@@ -21,6 +21,23 @@ def journal(tmp_path, monkeypatch):
 
 
 class TestDependencyRules:
+    async def test_dependency_changes_and_reload(self, journal):
+        tid = await journal.task_start('dependencies')
+        graph = TaskGraph(journal, tid)
+        await graph.add_node('deploy', node_id='deploy')
+        await graph.update_node('deploy', depends_on=['build'])
+        assert not graph.ready_nodes() and graph.next_node() is None
+        assert not (await graph.start_node('deploy'))[0]
+        assert not (await graph.complete_node('deploy'))[0]
+        await graph.add_node('build', node_id='build')
+        assert not (await graph.start_node('deploy'))[0]
+        await graph.skip_node('build', 'prebuilt')
+        graph = await TaskGraph(journal, tid).load()
+        assert graph.get('deploy').status == 'ready'
+        assert graph.next_node().node_id == 'deploy'
+        assert (await graph.start_node('deploy'))[0]
+        assert (await graph.complete_node('deploy'))[0]
+
     def test_complete_refused_until_deps_done(self, journal):
         async def run():
             tid = await journal.task_start("build api")

@@ -193,6 +193,20 @@ class TestTaskQueueThreadSafety:
     on every startup (the reported 'TaskQueue Worker-0' error)."""
 
     @pytest.mark.asyncio
+    async def test_queue_dedup_window(self, tmp_path):
+        from app.task_queue import TaskQueue
+        q = TaskQueue(db_path=str(tmp_path / 'tasks.db'))
+        try:
+            first, duplicate = await asyncio.gather(q.submit('one'), q.submit('one'))
+            assert duplicate.id == first.id
+            assert (await q.submit('two')).id != first.id
+            assert (await q.submit('one')).id == first.id
+            q._dedup_window_s = 0
+            assert (await q.submit('one')).id != first.id
+        finally:
+            q.close()
+
+    @pytest.mark.asyncio
     async def test_multi_thread_access_no_cross_thread_error(self, tmp_path):
         from app.task_queue import TaskQueue, TaskStatus
         q = TaskQueue(db_path=str(tmp_path / "tq.db"), max_workers=2)

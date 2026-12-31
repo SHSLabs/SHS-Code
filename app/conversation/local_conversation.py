@@ -245,18 +245,14 @@ class LocalConversation(BaseConversation):
         Creates a MessageEvent and appends it to the event log.
         If an agent is configured, runs the agent loop.
         """
-        event = MessageEvent(
-            content=message,
-            role="user",
-            source="user",
-        )
-        self._event_log.append(event)
-
-        # If the agent is idle, we can run it
         if self._agent is not None and self._state.is_idle:
             return self.run(message, **kwargs)
+        return self._record_message(message)
 
-        return {"event_id": event.id, "status": "recorded"}
+    def _record_message(self, message: str) -> dict:
+        event = MessageEvent(content=message, role='user', source='user')
+        self._event_log.append(event)
+        return {'event_id': event.id, 'status': 'recorded'}
 
     async def _do_asend_message(self, message: str, **kwargs: Any) -> Any:
         """
@@ -265,17 +261,9 @@ class LocalConversation(BaseConversation):
         Creates a MessageEvent, appends it to the event log, and
         runs the agent loop asynchronously if the agent is idle.
         """
-        event = MessageEvent(
-            content=message,
-            role="user",
-            source="user",
-        )
-        self._event_log.append(event)
-
         if self._agent is not None and self._state.is_idle:
             return await self.arun(message, **kwargs)
-
-        return {"event_id": event.id, "status": "recorded"}
+        return self._record_message(message)
 
     def _do_run(self, prompt: str, **kwargs: Any) -> Any:
         """
@@ -323,28 +311,12 @@ class LocalConversation(BaseConversation):
         except RuntimeError:
             loop = None
 
-        if loop is not None and loop.is_running():
-            # We're already inside an event loop — schedule the agent
-            # as a task and block-wait for it
-            future = asyncio.ensure_future(
-                self._run_agent_async(prompt, **kwargs)
-            )
-            # This will work if there's a running loop that we can
-            # piggyback on; otherwise we need a new loop.
-            try:
-                return loop.run_until_complete(future)
-            except RuntimeError:
-                # Can't nest event loops — use a thread
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    result = pool.submit(
-                        asyncio.run,
-                        self._run_agent_async(prompt, **kwargs)
-                    ).result()
-                return result
-        else:
-            # No running loop — create one
-            return asyncio.run(self._run_agent_async(prompt, **kwargs))
+        run = self._run_agent_async(prompt, **kwargs)
+        if loop is None:
+            return asyncio.run(run)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(asyncio.run, run).result()
 
     async def _do_arun(self, prompt: str, **kwargs: Any) -> Any:
         """
@@ -500,7 +472,7 @@ class LocalConversation(BaseConversation):
 
         return {
             "conversation_id": self._id,
-            "status": self._state.execution_status.value,
+            "status": (ExecutionStatus.FINISHED if self._state.is_running else self._state.execution_status).value,
             "result": result_text.strip(),
             "steps": step_count,
             "duration_s": round(duration, 2) if self._run_start_time else 0.0,

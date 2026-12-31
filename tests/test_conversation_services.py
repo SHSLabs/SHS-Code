@@ -30,6 +30,45 @@ def test_conversation_events_and_cancellation(tmp_path):
         local.close()
 
 
+@pytest.mark.parametrize('sync', [True, False])
+async def test_idle_send_runs_once(tmp_path, sync):
+    from app.conversation.local_conversation import LocalConversation
+    from app.events.types import MessageEvent
+
+    calls = []
+
+    class Agent:
+        async def run(self, prompt):
+            calls.append(prompt)
+            return 'done'
+
+    local = LocalConversation(event_log_dir=str(tmp_path), agent=Agent())
+    try:
+        result = local.send_message('task') if sync else await local.asend_message('task')
+        await asyncio.sleep(0)
+        assert calls == ['task']
+        assert [e.content for e in local.get_events() if isinstance(e, MessageEvent)] == ['task']
+        assert result['status'] == 'FINISHED' and result['result'] == 'done'
+    finally:
+        local.close()
+
+
+async def test_cancel_after_fifo_handoff():
+    from app.conversation.fifo_lock import AsyncFIFOLock
+    lock = AsyncFIFOLock()
+    await lock.acquire()
+    first = asyncio.create_task(lock.acquire())
+    second = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    lock.release()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await asyncio.wait_for(second, 1)
+    lock.release()
+    assert not lock.locked and not lock.waiting_count
+
+
 @pytest.mark.asyncio
 async def test_remote_conversation_and_fifo():
     websockets = pytest.importorskip('websockets')

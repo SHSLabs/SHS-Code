@@ -72,13 +72,13 @@ class VerificationEngine:
         elif kind == "test":
             if ptype == "python":
                 if (self.root / "tests").is_dir() or has("pytest.ini"):
-                    cmds.append(("test/pytest", "python3 -m pytest -x -q --no-header -p no:cacheprovider 2>&1 | tail -60"))
+                    cmds.append(("test/pytest", "python3 -m pytest -x -q --no-header -p no:cacheprovider"))
             elif ptype == "node":
                 scripts = self._pkg_scripts() or {}
                 if "test" in scripts:
-                    cmds.append(("test/pkg", "npm test --silent 2>&1 | tail -60"))
+                    cmds.append(("test/pkg", "npm test --silent"))
             elif ptype in ("android-gradle", "gradle"):
-                cmds.append(("test/gradle", "./gradlew test -q 2>&1 | tail -40"))
+                cmds.append(("test/gradle", "./gradlew test -q"))
             elif ptype == "rust":
                 cmds.append(("test/cargo", "cargo test -q"))
             elif ptype == "go":
@@ -86,21 +86,21 @@ class VerificationEngine:
         elif kind == "lint":
             if ptype == "python":
                 if (self.root / ".ruff.toml").exists() or has("pyproject.toml"):
-                    cmds.append(("lint/ruff", "python3 -m ruff check . 2>&1 | tail -30"))
+                    cmds.append(("lint/ruff", "python3 -m ruff check ."))
             elif ptype == "rust":
-                cmds.append(("lint/clippy", "cargo clippy -q 2>&1 | tail -30"))
+                cmds.append(("lint/clippy", "cargo clippy -q"))
             elif ptype == "go":
                 cmds.append(("lint/go-vet", "go vet ./..."))
         elif kind == "validate":
             if ptype == "node":
                 if has("package-lock.json"):
-                    cmds.append(("validate/pkg-lock", "npm install --package-lock-only --no-audit --no-fund 2>&1 | tail -20"))
+                    cmds.append(("validate/pkg-lock", "npm install --package-lock-only --no-audit --no-fund"))
             elif ptype == "php":
                 if has("composer.json"):
-                    cmds.append(("validate/composer", "composer validate --no-check-publish 2>&1 | tail -20"))
+                    cmds.append(("validate/composer", "composer validate --no-check-publish"))
         elif kind == "typecheck":
             if ptype == "node" and has("tsconfig.json"):
-                cmds.append(("typecheck/tsc", "npx tsc --noEmit 2>&1 | tail -40"))
+                cmds.append(("typecheck/tsc", "npx tsc --noEmit"))
         elif kind == "syntax":
             # fast targeted check for changed PHP/Python files
             targets = [f for f in changed_files if f.endswith((".php", ".py"))][:20]

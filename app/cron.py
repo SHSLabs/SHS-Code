@@ -260,7 +260,7 @@ class CronScheduler:
                 task.add_done_callback(self._tasks.discard)
             await asyncio.sleep(30)
 
-    async def _run_job(self, job: CronJob, callback: Optional[Callable]) -> None:
+    async def _run_job(self, job: CronJob, callback: Optional[Callable]) -> bool:
         logger.info(f"[Cron] Running job: {job.name!r}")
         job.last_run = time.time()
         job.run_count += 1
@@ -306,8 +306,10 @@ class CronScheduler:
                         f"[Cron] Webhook handler error for {job.job_id}: {e}"
                     )
 
+            return agent.run_status == 'finished'
         except Exception as e:
             logger.error(f"[Cron] Job {job.name!r} failed: {e}")
+            return False
         finally:
             # FIX: Clean up agent and gateway to release resources
             # (Bash subprocesses, DB connections, adapter connections, etc.)
@@ -510,7 +512,13 @@ Examples:
 
     if args.trigger:
         job = scheduler.trigger_job(args.trigger)
-        print(f"Job '{args.trigger}' scheduled to run on next tick." if job else f"Job '{args.trigger}' not found.")
+        if not job:
+            parser.error(f"Job '{args.trigger}' not found.")
+        if not job.enabled:
+            parser.error(f"Job '{args.trigger}' is disabled.")
+        if not asyncio.run(scheduler._run_job(job, None)):
+            raise SystemExit(f"Job '{args.trigger}' failed.")
+        print(f"Job '{args.trigger}' finished.")
         return
 
     # Default: run the scheduler (also triggered by --run)
