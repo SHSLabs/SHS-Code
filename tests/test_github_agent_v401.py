@@ -123,6 +123,18 @@ class TestGitHubProviderCommit:
         assert len(commits) >= 1
         assert all("sha" in c and "subject" in c for c in commits)
 
+    def test_create_branch_does_not_reset_existing_branch(self, tmp_path):
+        from app.git_providers.github_provider import GitHubProvider
+        self._init_repo(tmp_path)
+        gh = GitHubProvider(repo_dir=str(tmp_path))
+        gh.branch('topic')
+        (tmp_path / 'a.txt').write_text('topic change')
+        gh.commit('topic work')
+        with pytest.raises(RuntimeError):
+            gh.branch('main')
+        assert gh.current_branch() == 'topic'
+        assert subprocess.check_output(['git', 'show', 'main:a.txt'], cwd=tmp_path) == b'hello'
+
     def test_stash_roundtrip(self, tmp_path):
         from app.git_providers.github_provider import GitHubProvider
         self._init_repo(tmp_path)

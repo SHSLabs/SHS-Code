@@ -1069,7 +1069,7 @@ async def workspace_diff(mode: str = "unstaged", max_bytes: int = 200000):
         except Exception:
             return None
 
-    branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+    branch = _run(["git", "symbolic-ref", "--short", "HEAD"]) or _run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
     if branch is None:
         return {"is_repo": False, "branch": "", "files": [],
                 "summary": {"files": 0, "additions": 0, "deletions": 0},
@@ -1084,7 +1084,13 @@ async def workspace_diff(mode: str = "unstaged", max_bytes: int = 200000):
             if len(line) >= 4:
                 statuses[line[3:].strip().strip('"')] = line[:2].strip()
 
-    raw = _run(["git"] + _WS_DIFF_MODES[mode]) or ""
+    args = _WS_DIFF_MODES[mode]
+    if mode == 'head' and not _run(['git', 'rev-parse', '--verify', 'HEAD']):
+        # Before the first commit compare the worktree with Git's empty tree.
+        empty = _run(['git', 'hash-object', '-t', 'tree', os.devnull])
+        if empty:
+            args = ['diff', empty.strip(), '--no-color', '--unified=3']
+    raw = _run(['git', *args]) or ''
     parsed = _parse_unified_diff(raw)
 
     # untracked files: synthesize new-file diffs (only for modes that

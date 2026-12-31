@@ -26,7 +26,7 @@ body {
   transition: margin-left .28s cubic-bezier(.4,0,.2,1), transform .28s cubic-bezier(.4,0,.2,1);
 }
 /* nav slide/hide: collapse the whole sidebar off-canvas (toggle: ☰ / edge tab / Ctrl+B) */
-body.nav-hidden #sidebar { margin-left: -221px; }
+body.nav-hidden #sidebar { margin-left: -221px; visibility: hidden; }
 #nav-toggle {
   font-size: 15px; line-height: 1; padding: 6px 11px; flex-shrink: 0;
   border-radius: 6px; margin-left: -6px;
@@ -91,8 +91,13 @@ body.nav-hidden #nav-show-handle { display: block; }
 @media (max-width: 1100px) { .grid.cols2, .grid.cols3 { grid-template-columns: 1fr; } }
 .card {
   background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
-  padding: 16px;
+  padding: 16px; min-width: 0; overflow-wrap: anywhere;
 }
+#tasks-list, #sessions-list, #provider-list { overflow-x: auto; }
+#top-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#topbar .meta { min-width: 0; }
+#topbar button { white-space: nowrap; }
+@media (max-width: 600px) { #top-model, #top-project { display: none; } #topbar-title { flex: 1; } }
 .card h3 { font-size: 12px; text-transform: uppercase; color: var(--fg-dim);
   letter-spacing: 0.8px; margin-bottom: 12px; }
 .kv { display: flex; justify-content: space-between; padding: 5px 0;
@@ -462,10 +467,6 @@ button.primary:hover { background:#1c67db; }
         <div id="db-sessions" class="scroll-y"></div>
       </div>
     </div>
-    <div class="card" style="margin-top:14px">
-      <h3>Detached Runs <span class="muted">(background tasks that survive server restarts — CLI: SHSCode --runs)</span></h3>
-      <div id="detached-runs" class="scroll-y"></div>
-    </div>
   </div>
 
   <!-- ══════════ AGENT ══════════ -->
@@ -511,7 +512,7 @@ button.primary:hover { background:#1c67db; }
       <div id="activity-col">
         <label class="muted"><input type="checkbox" id="character-enabled" aria-controls="character-card" checked> Show activity character</label>
         <div class="card" id="character-card" hidden>
-          <img id="character-avatar" referrerpolicy="no-referrer" src="/static/shs-agent-profile.jpg"
+          <img id="character-avatar" referrerpolicy="no-referrer"
                data-avatar-src="/static/shs-agent-profile.jpg"
                alt="SHS-Agent activity character">
           <div id="character-copy">
@@ -821,6 +822,10 @@ button.primary:hover { background:#1c67db; }
       <h3>Sessions</h3>
       <div id="sessions-list"></div>
     </div>
+    <div class="card section">
+      <h3>Detached Runs <span class="muted">(background tasks that survive server restarts — CLI: SHSCode --runs)</span></h3>
+      <div id="detached-runs" class="scroll-y"></div>
+    </div>
     <div class="card" id="session-detail" style="display:none">
       <h3 id="session-detail-title">Session</h3>
       <div class="row" style="margin-bottom:10px">
@@ -1108,11 +1113,16 @@ let API_KEY = new URLSearchParams(location.search).get('api_key') || '';
 
 function hdrs() { return API_KEY ? {'X-API-Key': API_KEY} : {}; }
 async function api(path, opts = {}) {
-  const resp = await fetch(API + path, {
-    headers: {'Content-Type': 'application/json', ...hdrs()},
-    ...opts});
-  if (resp.status === 401) { return {__error: 'unauthorized — set ?api_key='}; }
-  return resp.json();
+  try {
+    const resp = await fetch(API + path, {
+      headers: {'Content-Type': 'application/json', ...hdrs()},
+      ...opts});
+    if (resp.status === 401) return {error: 'unauthorized — set ?api_key='};
+    const data = await resp.json();
+    if (resp.ok) return data;
+    const detail = Array.isArray(data.detail) ? data.detail.map(e => e.msg).join('; ') : data.detail;
+    return {error: detail || data.error || `HTTP ${resp.status}`};
+  } catch (e) { return {error: e.message}; }
 }
 async function apiPost(path, body) {
   return api(path, {method: 'POST', body: JSON.stringify(body)});
@@ -1156,22 +1166,22 @@ function navApply(hidden) {
     btn.title = hidden ? 'Show navigation (Ctrl+B)' : 'Hide navigation (Ctrl+B)';
     btn.setAttribute('aria-expanded', String(!hidden));
   }
-  try { localStorage.setItem(NAV_KEY, hidden ? '1' : '0'); } catch (e) { /* private mode */ }
 }
 function toggleNav(force) {
   const hidden = (typeof force === 'boolean')
     ? force : !document.body.classList.contains('nav-hidden');
   navApply(hidden);
+  if (!mqMobile.matches) {
+    try { localStorage.setItem(NAV_KEY, hidden ? '1' : '0'); } catch {}
+  }
 }
-(function navBoot() {                     // restore persisted state (default: hidden on phones)
+function restoreNav() {
   let saved = null;
-  try { saved = localStorage.getItem(NAV_KEY); } catch (e) {}
-  navApply(saved !== null ? saved === '1' : mqMobile.matches);
-})();
-if (mqMobile.addEventListener) {
-  mqMobile.addEventListener('change', e => navApply(e.matches ? true
-    : (localStorage.getItem(NAV_KEY) !== '1')));
+  try { saved = localStorage.getItem(NAV_KEY); } catch {}
+  navApply(mqMobile.matches || saved === '1');
 }
+restoreNav();
+mqMobile.addEventListener('change', restoreNav);
 function openPanel(id, focus) {
   if (!$('panel-' + id).classList.contains('active')) document.querySelector(`[data-panel="${id}"]`).click();
   if (focus) $(focus).focus();
@@ -1292,7 +1302,7 @@ function setBrowserState(state, provider, url) {
   const fallback = '/static/shs-agent-placeholder.svg', key = 'shs-gui-character';
   try { toggle.checked = localStorage.getItem(key) !== 'off'; } catch {}
   avatar.onerror = () => {
-    if (avatar.src === fallback) return;
+    if (avatar.getAttribute('src') === fallback) return;
     avatar.dataset.avatarFallback = 'true';
     avatar.src = fallback;
   };
@@ -1718,7 +1728,7 @@ async function agentSend() {
               '. It keeps running even if this page or the server restarts. Monitor: Sessions panel → Detached runs.');
     } else {
       endRun('error');
-      addMsg('system', '✗ detached run failed: ' + (r.detail || r.__error || 'unknown error'));
+      addMsg('system', '✗ detached run failed: ' + (r.error ||'unknown error'));
     }
     return;
   }
@@ -1732,7 +1742,7 @@ async function agentCancel() {
     .catch(e => ({detail: e.message}));
   if (ws !== socket || !runActive || r.cancelled) return;
   setRunState('running');
-  addMsg('system', 'Could not cancel: ' + (r.detail || r.__error || 'try again'));
+  addMsg('system', 'Could not cancel: ' + (r.error ||'try again'));
 }
 
 /* ═════════════════════════ TASKS ═════════════════════════ */
@@ -2635,14 +2645,15 @@ async function qaRun() {
   const r = await apiPost('/qa/verify', {});
   $('qa-btn').disabled = false;
   const rep = r.report;
-  if (!rep) { $('qa-result').innerHTML = `<div class="badge b-red">error</div> ${esc(r.error||'')}`; return; }
+  if (!rep) { $('qa-result').textContent = r.error || 'Verification failed'; return; }
   let html = `<div class="row" style="margin-bottom:10px">
-    ${statusBadge(rep.ok === true ? 'completed' : rep.ok === false ? 'failed' : 'unknown')}
-    <span class="badge b-gray">${rep.project_type || '?'}</span></div>`;
-  (rep.checks || []).forEach(c => {
-    html += `<div class="kv"><span class="k">${esc(c.kind || c.label || 'check')}</span>
-      <span class="v" style="color:${c.ok ? 'var(--green)' : 'var(--red)'}">${c.ok ? 'PASS' : 'FAIL'} ${esc((c.output||'').slice(0,200))}</span></div>`;
-  });
+    ${statusBadge(rep.ok === true ? 'completed' : rep.ok === false ? 'failed' : 'skipped')}
+    <span class="badge b-gray">${esc(rep.project_type || '?')}</span></div>`;
+  if (!rep.results.length) html += '<p>No applicable checks ran.</p>';
+  for (const c of rep.results) {
+    html += `<div class="kv"><span class="k">${esc(c.label || c.kind)}</span>
+      <span class="v" style="color:${c.ok ? 'var(--green)' : 'var(--red)'}">${c.ok ? 'PASS' : 'FAIL'} ${esc((c.output || c.error || '').slice(-500))}</span></div>`;
+  }
   $('qa-result').innerHTML = html;
 }
 
@@ -2712,7 +2723,7 @@ async function loadLogs() {
   const d = await api('/logs/recent?lines=120');
   $('log-box').innerHTML = (d.lines || []).map(l => {
     const m = l.match(/\b(INFO|WARNING|ERROR|CRITICAL|DEBUG)\b/);
-    return `<div class="log-line">${m ? l.replace(m[1], `<span class="lvl-${m[1]}">${m[1]}</span>`) : esc(l)}</div>`;
+    return `<div class="log-line">${m ? esc(l).replace(m[1], `<span class="lvl-${m[1]}">${m[1]}</span>`) : esc(l)}</div>`;
   }).join('') || '<div class="empty">No log output yet.</div>';
   $('log-box').scrollTop = $('log-box').scrollHeight;
 }
@@ -2737,7 +2748,7 @@ LOADERS.memory = async () => {
 let providerCache = [];
 let providerEditing = null;
 function providerValue(id) { return ($(id).value || '').trim(); }
-function providerError(r, fallback) { return r.detail || r.__error || r.error || fallback; }
+function providerError(r, fallback) { return r.error ||r.error || fallback; }
 function renderProviders(data) {
   providerCache = data.providers || [];
   $('provider-list').innerHTML = providerCache.length ? `<table><thead><tr>
@@ -2842,14 +2853,14 @@ async function setMaxSteps() {
   const r = await apiPost('/config/max-steps', {value: v}).catch(e => ({detail: e.message}));
   $('set-ms-result').textContent = r.ok
     ? `✓ default max steps = ${r.max_steps} (source: ${r.max_steps_source})`
-    : (r.detail || r.__error || 'Save failed');
+    : (r.error ||'Save failed');
   if (r.ok) await LOADERS.settings();
 }
 async function clearMaxSteps() {
   const r = await apiPost('/config/max-steps', {value: null}).catch(e => ({detail: e.message}));
   $('set-ms-result').textContent = r.ok
     ? `cleared — now ${r.max_steps} (source: ${r.max_steps_source})`
-    : (r.detail || r.__error || 'Reset failed');
+    : (r.error ||'Reset failed');
   if (!r.ok) return;
   $('set-max-steps').value = '';
   LOADERS.settings();
@@ -2863,7 +2874,7 @@ async function switchModel() {
   if ($('set-apikey').value.trim()) body.api_key = $('set-apikey').value.trim();
   if (!Object.keys(body).length) { $('set-result').textContent = 'nothing to change'; return; }
   const r = await apiPost('/settings/model', body).catch(e => ({detail: e.message}));
-  $('set-result').textContent = r.switched ? '✓ applied — new agents use it' : (r.detail || r.__error || r.error || 'Save failed');
+  $('set-result').textContent = r.switched ? '✓ applied — new agents use it' : (r.error ||r.error || 'Save failed');
   if (r.switched) {
     $('set-apikey').value = '';
     await LOADERS.settings();

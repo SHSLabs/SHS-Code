@@ -127,11 +127,14 @@ class GitHubProvider:
 
     def branch(self, name: str, from_ref: str = "HEAD") -> dict:
         self._ensure_repo()
-        _git(["checkout", "-B", name, from_ref], cwd=self.repo_dir)
+        _git(["checkout", "-b", name, from_ref], cwd=self.repo_dir)
         return {"branch": name, "from": from_ref}
 
     def current_branch(self) -> Optional[str]:
         try:
+            proc = _git(["symbolic-ref", "--short", "-q", "HEAD"], cwd=self.repo_dir, check=False)
+            if not proc.returncode:
+                return proc.stdout.strip()
             proc = _git(["rev-parse", "--abbrev-ref", "HEAD"],
                         cwd=self.repo_dir, check=False)
             return proc.stdout.strip() if proc.returncode == 0 else None
@@ -247,6 +250,8 @@ class GitHubProvider:
 
     def log(self, limit: int = 10) -> list[dict]:
         self._ensure_repo()
+        if _git(['rev-parse', '--verify', '--quiet', 'HEAD'], cwd=self.repo_dir, check=False).returncode:
+            return []
         proc = _git(["log", f"-{int(limit)}", "--pretty=format:%h¦%an¦%s"],
                     cwd=self.repo_dir)
         out = []
