@@ -1,3 +1,19 @@
+# Slice 16 — verification report (2026-12-31 UTC)
+
+## Packaged Linux GUI
+
+Built the unsigned x86-64 one-file host from the patched source with Python 3.12.3 and PyInstaller 6.22.3. The first staging attempt exhausted the 512 MiB `/tmp` volume. Moving the build to the workspace volume resolved it. See [release notes](RELEASE-NOTES.md) for the binary size and SHA-256.
+
+- Started `release/shscode-gui-linux-4.5.0 --no-browser` on a loopback port with a fresh home and Git workspace. `/healthz` returned `ok` and `4.5.0`. The GUI and both avatar assets returned HTTP 200.
+- Chromium opened all 16 panels with no page exceptions or HTTP 5xx responses. A second instance rejected the occupied port. The first instance exited with status 0 on SIGINT.
+- Checked the embedded Astra routing code, the static assets, the 29 built-in skills, LICENSE and NOTICE. All six v4.5.0 files passed `sha256sum -c SHA256SUMS-4.5.0` from `release/`. All six **pre-existing** files, including the older Linux host, retained their original SHA-256 values.
+
+## Astra routing
+
+The new local regression failed before the fix: `gpt-6.3-astra` selected Chat in automatic mode. With Responses forced and default thinking, it sent `temperature` instead of requesting encrypted reasoning. The fixed client recognizes the model name and uses the existing reasoning-model path. All 22 Responses and provider-management tests passed. This does not identify the cause of Slice 14’s upstream 503.
+
+---
+
 # Slice 14 — verification report (2026-12-31 UTC)
 
 ## Summary

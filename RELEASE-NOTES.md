@@ -1,6 +1,6 @@
 # SHS-Code 4.5.0 — local builds
 
-**2026-12-31 · Slice 15 · Not published**
+**2026-12-31 · Slices 15–16 · Local builds only**
 
 This release adds named provider profiles, native Responses streaming, a persistent Linux terminal and live multi-agent role previews. The workspace now keeps up to 20 text snapshots per path and checks for conflicts before applying changes. Session resume, first-commit diffs, QA reporting and narrow-screen navigation have also been fixed. See [New features](NEW-FEATURES.md) and the [changelog](changelog/CHANGELOG.md).
 
@@ -11,11 +11,17 @@ Look in `release/` for the versioned files below. From that directory, run `sha2
 | File | Purpose |
 | --- | --- |
 | `shscode-gui-linux-4.5.0` | Standalone Linux x86-64 desktop host |
-| `shscode-4.5.0-py3-none-any.whl` | Python package for Python 3.11+; pip installs dependencies separately |
+| `shscode-4.5.0-py3-none-any.whl` | Python package for Python 3.11+ with dependencies installed separately by pip |
+| `shscode-android-arm64-4.5.0-debug.apk` | Android ARM64 debug app |
+| `shscode-android-arm64-4.5.0-androidTest.apk` | Android instrumentation tests for the debug app |
 | `shscode-gui-windows-4.5.0-build-kit.zip` | Windows GUI sources, PowerShell wrapper and Inno Setup configuration |
 | `shscode-gui-macos-4.5.0-build-kit.zip` | macOS GUI sources, shell wrapper and package signing configuration |
 
+Slice 16 rebuilt only the Linux GUI. The wheel, Android APKs and both build kits remain unchanged from Slice 15 and predate the Astra routing fix. On those builds, select Responses explicitly and use a supported non-default thinking level for Astra.
+
 ## Linux desktop
+
+`shscode-gui-linux-4.5.0` (92,680,624 bytes) · SHA-256 `a452ca1fecbbc9be7c7aa4f4ad9de386b2965419a00c13b2b37a715068ed75ec`
 
 From a trusted project directory, run the Linux x86-64 executable by path. It serves the GUI on `127.0.0.1:8765` and opens the default browser, not an embedded WebView. For headless use, add `--no-browser` and open `http://127.0.0.1:8765/gui` manually. Use `--port` to choose another port. Stop the host with Ctrl+C. Keep it on loopback: by default the terminal runs with your permissions and no server API key is set.
 

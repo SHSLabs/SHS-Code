@@ -1,5 +1,11 @@
 # SHS-Code Transformation Checklist
 
+## Slice 16 — Linux GUI and Astra (2026-12-31)
+
+- [x] **Linux GUI:** built `release/shscode-gui-linux-4.5.0`, checked the embedded assets and opened all 16 panels in Chromium. Verified version, occupied-port handling and SIGINT shutdown. See [release notes](RELEASE-NOTES.md).
+- [x] **Astra routing:** reproduced and fixed automatic endpoint and default reasoning-payload selection for `gpt-6.3-astra`.
+- [x] **Preservation:** verified `release/SHA256SUMS-4.5.0` and compared all prior artifact hashes with their baseline. Nothing published or pushed.
+
 ## Slice 14 — verification (2026-12-31)
 
 - [x] **Full Python suite:** 1,098 passed, 3 skipped, 2 warnings in 211.14 seconds. Run with Chromium enabled and a fresh isolated `HOME`; browser-backed tests executed. The three skips were two sandbox/namespace checks and the optional AsyncSSH test. See [TEST-REPORT.md](TEST-REPORT.md).

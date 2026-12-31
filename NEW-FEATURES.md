@@ -40,7 +40,7 @@ The desktop launcher serves `/gui` on loopback and opens your system browser. Th
 
 ## Verification assets
 
-- `tests/test_responses_slice10.py` contains **19 parametrized regression cases** covering native tool round trips, streamed text and calls, endpoint detection and reuse, request-error classification, incomplete/invalid Responses payloads, and explicit Chat endpoint behavior.
+- `tests/test_responses_slice10.py` covers native tool round trips, streamed text and calls, Astra routing, endpoint detection and reuse, request-error classification, incomplete or invalid Responses payloads, and explicit Chat endpoint behavior.
 - `scripts/slice10_bench.py` provides local medians for warm context estimates, compaction trimming, read/write tool dispatch, first streamed text, complete replies, and connection reuse. It uses an in-process fixture server and does not call a vendor API.
 
 ## Honest limits

@@ -21,7 +21,7 @@ def split_endpoint(url: str) -> tuple[str, str]:
 
 def reasoning_model(model: str) -> bool:
     name = model.lower().rsplit('/', 1)[-1]
-    return name.startswith(('gpt-5', 'o1', 'o3', 'o4', 'codex'))
+    return name == 'gpt-6.3-astra' or name.startswith(('gpt-5', 'o1', 'o3', 'o4', 'codex'))
 
 
 def input_items(messages, reasoning):

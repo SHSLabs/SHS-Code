@@ -73,6 +73,20 @@ async def test_native_tool_round_trip(endpoint, provider):
     assert (tokens.total, tokens.cache_read_tokens, tokens.reasoning_tokens) == (40, 11, 5)
 
 
+async def test_astra_auto_uses_responses_with_default_effort(endpoint):
+    url, requests, replies = endpoint
+    replies.append({'output': [ANSWER]})
+    client = UniversalClient(url, 'local', 'gpt-6.3-astra')
+    try:
+        await client.chat([{'role': 'user', 'content': 'hello'}])
+    finally:
+        await client.cleanup()
+    path, body, *_ = requests[0]
+    assert path == '/v1/responses'
+    assert body['include'] == ['reasoning.encrypted_content']
+    assert 'temperature' not in body
+
+
 @pytest.mark.parametrize('final_snapshot', [False, True])
 async def test_stream_interleaved_calls_and_text(endpoint, final_snapshot):
     url, requests, replies = endpoint

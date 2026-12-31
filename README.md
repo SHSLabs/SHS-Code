@@ -185,7 +185,7 @@ Most chat assistants *answer*. SHS-Code **executes**.
 ### Native Responses API and performance
 
 - **Native Responses API:** OpenAI and universal clients can use `/responses` with reasoning models, encrypted reasoning continuity, function calls, and streamed output events.
-- **Automatic endpoint selection:** compatible clients can detect Responses versus Chat Completions endpoints, reuse the selected mode, and avoid probing again for ordinary request errors. Explicit `/responses` and `/chat/completions` endpoints remain supported.
+- **Automatic endpoint selection** starts with `/responses` for `gpt-6.3-astra`. If a proxy hides the model name behind an alias, set `api_mode = "responses"` in `[llm]`. Explicit `/responses` and `/chat/completions` paths take precedence. Compatible clients reuse the selected mode and avoid probing again for ordinary request errors.
 - **Strict response handling:** incomplete responses, malformed streams, duplicate function calls, invalid arguments, and empty outputs fail closed instead of being presented as successful work.
 - **Tool execution speed:** consecutive read-only tool calls can fan out through the existing bounded DAG dispatcher; mutating, dependent, interactive, and Plan-mode calls remain ordered.
 - **Connection reuse:** the universal HTTP client keeps a connection pool across requests and alternating credentials, reducing repeated connection setup.

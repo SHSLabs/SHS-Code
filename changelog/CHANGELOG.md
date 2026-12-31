@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added a native OpenAI Responses-format client path for OpenAI and universal providers, including reasoning items, encrypted reasoning continuity, function calls, and streamed output events.
 - Added automatic Responses-versus-Chat endpoint selection with explicit endpoint overrides and connection/session reuse.
+- Fixed automatic routing for `gpt-6.3-astra`. The client now selects Responses, requests encrypted reasoning for tool calls and omits `temperature` at the default thinking level.
 - Added strict handling for incomplete responses, malformed streams, invalid function arguments, duplicate calls, and empty provider output.
 - Improved common agent-loop paths with bounded fan-out for consecutive read-only tool calls, warm context token estimates, safer compaction boundaries, and lower-overhead in-memory cleanup. Mutating and dependent calls remain ordered.
 - Added `tests/test_responses_slice10.py` protocol fixtures and `scripts/slice10_bench.py` local benchmark coverage. These are local verification assets; no live vendor matrix or cross-platform performance certification is implied.
