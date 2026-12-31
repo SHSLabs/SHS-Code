@@ -1,6 +1,14 @@
 # SHS-Code Transformation Checklist
 
-## Slice 12 — current assessment (2026-12-31)
+## Slice 14 — verification (2026-12-31)
+
+- [x] **Full Python suite:** 1,098 passed, 3 skipped, 2 warnings in 211.14 seconds. Run with Chromium enabled and a fresh isolated `HOME`; browser-backed tests executed. The three skips were two sandbox/namespace checks and the optional AsyncSSH test. See [TEST-REPORT.md](TEST-REPORT.md).
+- [x] **Diff-viewer Help:** restored the missing explanation that green lines were added and red lines were removed. The focused static Help suite passed (7 tests), and the full suite passed after rerun.
+- [ ] **Live Astra acceptance:** an isolated CLI call reached native `/v1/responses`; streamed requests returned HTTP 200 and included tool-call output, but a later Responses request returned HTTP 503 before the task completed. Independently executed the resulting `ranges.py` and verified empty, negative, duplicate, unsorted, iterable and input-preservation cases. End-to-end vendor acceptance remains incomplete.
+- [ ] **Android:** pre-existing debug and instrumentation APK hashes match the prior artifacts. Rebuild attempts ended before Gradle could dispatch to its daemon; there is no connected device or CPU virtualization support. A checksum-verified emulator binary was obtained, but no Android system image was installed and no app was installed or launched.
+- [x] **Preservation:** retained the existing release binary and user-provided untracked artifacts; no push or release action.
+
+## Slice 12 — prior assessment (2026-12-31)
 
 **15 requirements: 2 WORKS, 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** The unchanged requirement totals do not imply broad platform completion. Slice 12 adds per-role streamed previews, active-session browser frames, optional bundled avatar display, text artifact versioning, guarded file moves, browser accessibility improvements and opt-in Windows/macOS signing configuration. Local fixture and Chromium tests are evidence for those subfeatures, not live-vendor, screen-reader, cross-platform or production-release acceptance. A working subfeature does not make a whole platform complete. `PARTIAL` includes tested behavior and a named gap; zero `UNVERIFIED` does **not** mean every integration was exercised. See the Slice 12, Slice 10 and Slice 9 checks below and [the Slice 7 report](TRANSFORM-REPORT.md) for earlier build and verification scope.
 
