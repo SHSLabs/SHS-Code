@@ -9,7 +9,10 @@ executable = "SHSCode"
 archive = "zip"
 executable = "SHSCode.app"
 bundle_id = "org.shslab.shscode"
+application_identity_env = "SHSCODE_MAC_APP_IDENTITY"
+installer_identity_env = "SHSCODE_MAC_INSTALLER_IDENTITY"
 
 [windows]
 archive = "zip"
 executable = "SHSCode.exe"
+thumbprint_env = "SHSCODE_WIN_CERT_SHA1"

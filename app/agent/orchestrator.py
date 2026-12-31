@@ -20,8 +20,8 @@ Each role:
 Event hooks
 ───────────
 Pass callables to on_stage_start / on_stage_complete / on_stage_error / on_stage_skipped to
-receive live events without subclassing. All hooks are async-safe (run via
-asyncio.create_task) so they never block the pipeline.
+receive live events without subclassing. Async lifecycle hooks run as tasks;
+on_stage_delta is a synchronous text sink called in provider order.
 
 Return types
 ────────────
@@ -33,9 +33,10 @@ import asyncio
 import re
 import time
 from collections import deque
+from functools import partial
 from typing import Callable, Optional
 
-from app.agent.roles.base_role import RoleMessage, RoleMessageBus
+from app.agent.roles.base_role import BaseRole, RoleMessageBus
 from app.agent.roles.product_manager import ProductManagerRole
 from app.agent.roles.architect import ArchitectRole
 from app.agent.roles.engineer import EngineerRole
@@ -139,6 +140,7 @@ class MultiAgentOrchestrator:
         on_stage_complete:   Optional[Callable[..., object]]       = None,
         on_stage_error:      Optional[Callable[..., object]]       = None,
         on_stage_skipped:    Callable[..., object] | None          = None,
+        on_stage_delta:      Callable[[str, str], None] | None     = None,
     ) -> None:
         self.mode      = mode
         self._explicit_pipeline = pipeline is not None
@@ -153,6 +155,7 @@ class MultiAgentOrchestrator:
         self.db        = SessionDB()
         self.gate      = PermissionGate(mode=mode)
         self._on_stage_start    = on_stage_start
+        self._on_stage_delta    = on_stage_delta
         self._on_stage_complete = on_stage_complete
         self._on_stage_skipped = on_stage_skipped
         self._on_stage_error    = on_stage_error  # v3.1: was accepted but never stored -> AttributeError on any role failure
@@ -507,7 +510,10 @@ class MultiAgentOrchestrator:
         # v3.1: propagate the orchestrator mode into the role (its sub-agents
         # used to hardcode BUILD, bypassing --mode plan approval gating).
         mode_val = getattr(self.mode, "value", None) or str(self.mode)
-        return cls(self.bus, mode=mode_val)
+        role = cls(self.bus, mode=mode_val)
+        if self._on_stage_delta and isinstance(role, BaseRole):
+            role.on_delta = partial(self._on_stage_delta, role_name)
+        return role
 
     def _build_role_input(self, goal: str, role_name: str, results: dict[str, str]) -> str:
         upstream = self.deps.get(role_name, [])

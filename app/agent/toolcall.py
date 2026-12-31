@@ -4,7 +4,7 @@ import asyncio
 import json
 import random
 import re
-from typing import Optional
+from typing import Callable, Optional
 
 from app.agent.react import ReActAgent
 from app.logger import logger
@@ -182,6 +182,7 @@ tool or different arguments — DO NOT repeat the same failing call.
         from app.permissions.gate import AgentMode
         mode = mode or AgentMode.BUILD
         super().__init__(mode=mode, session_id=session_id)
+        self.on_delta: Callable[[str], None] | None = None
         self.tools: ToolCollection = tools or ToolCollection(Terminate())
         if self.tools.get("terminate") is None:
             self.tools.add(Terminate())
@@ -357,6 +358,8 @@ tool or different arguments — DO NOT repeat the same failing call.
         # fragments are NOT streamed (they are internal execution detail);
         # only the conversational content reaches the user channel.
         def _on_delta(fragment: str) -> None:
+            if self.on_delta:
+                self.on_delta(fragment)
             try:
                 from app.activity import emit
                 emit("llm_delta", text=fragment, session_id=self._session_id or "")

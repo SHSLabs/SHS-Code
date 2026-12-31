@@ -49,3 +49,64 @@ def test_packaging_config_excludes_credentials():
     assert "api_key" not in text.lower()
     assert "secret" not in text.lower()
     assert "127.0.0.1" not in text
+
+
+@pytest.mark.parametrize(("system", "tools", "variables"), [
+    ("macos", ["pyinstaller", "codesign", "productbuild", "pkgutil"],
+     ["SHSCODE_MAC_APP_IDENTITY", "SHSCODE_MAC_INSTALLER_IDENTITY"]),
+    ("windows", ["pyinstaller", "signtool", "signtool", "ISCC", "signtool", "signtool"],
+     ["SHSCODE_WIN_CERT_SHA1"]),
+])
+def test_signed_dry_run_uses_placeholders(system, tools, variables, monkeypatch, capsys):
+    for variable in variables:
+        monkeypatch.setenv(variable, "not-for-logs")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("dry run executed a command"))
+    assert packaging.main(["--platform", system, "--signed-installer", "--dry-run"]) == 0
+    output = capsys.readouterr().out
+    assert [line.split()[0] for line in output.splitlines()] == tools
+    assert all(variable in output for variable in variables)
+    assert "not-for-logs" not in output
+    if system == "macos":
+        assert "--codesign-identity" in output and "--check-signature" in output
+    else:
+        assert output.count("/fd SHA256") == output.count("verify /pa") == 2
+        assert (ROOT / "desktop" / "windows.iss").is_file()
+
+
+@pytest.mark.parametrize("options", [
+    ["--platform", "linux"], ["--platform", "macos"], ["--target", "cli"],
+    ["--onedir"], ["--version", "../../bad"], [],
+])
+def test_signed_build_rejects_unsupported_or_unconfigured_options(options, monkeypatch, tmp_path):
+    monkeypatch.setattr(packaging, "host_platform", lambda: "windows")
+    monkeypatch.setattr(packaging, "RELEASE", tmp_path / "release")
+    monkeypatch.delenv("SHSCODE_WIN_CERT_SHA1", raising=False)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected build"))
+    with pytest.raises(SystemExit, match="2"):
+        packaging.main(["--signed-installer", *options])
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_only_verified_installers_leave_staging(valid, monkeypatch, tmp_path):
+    monkeypatch.setattr(packaging, "host_platform", lambda: "windows")
+    monkeypatch.setattr(packaging, "RELEASE", tmp_path / "release")
+    monkeypatch.setenv("SHSCODE_WIN_CERT_SHA1", "B" * 40)
+    output = "shscode-gui-windows-4.4.1-setup.exe"
+
+    def run(command, *, cwd, check):
+        assert check and cwd == ROOT
+        if command[0] == "ISCC":
+            directory = next(arg[2:] for arg in command if arg.startswith("/O"))
+            (Path(directory) / output).write_bytes(b"fixture")
+        if command[:2] == ["signtool", "verify"] and command[-1].endswith(output) and not valid:
+            raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if valid:
+        assert packaging.main(["--signed-installer"]) == 0
+        assert (packaging.RELEASE / output).read_bytes() == b"fixture"
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            packaging.main(["--signed-installer"])
+        assert not list(tmp_path.iterdir())

@@ -7,7 +7,7 @@
 <style>
 :root {
   --bg: #0d1117; --bg2: #161b22; --bg3: #21262d; --border: #30363d;
-  --fg: #e6edf3; --fg-dim: #8b949e; --accent: #58a6ff; --accent2: #1f6feb;
+  --fg: #e6edf3; --fg-dim: #a2acb7; --accent: #58a6ff; --accent2: #185ec9;
   --green: #3fb950; --red: #f85149; --yellow: #d29922; --purple: #bc8cff;
   --orange: #f0883e; --cyan: #39c5cf;
   --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
@@ -167,6 +167,7 @@ tr.clickable { cursor: pointer; }
 .act-line.err { color: var(--red); }
 .act-line.delta { color: var(--fg); opacity: .75; }
 /* ── Live visual activity ── */
+#character-card[hidden] { display:none; }
 #character-card { display: flex; align-items: center; gap: 12px; min-height: 92px; }
 #character-avatar { width: 64px; height: 64px; border-radius: 18px; object-fit: cover;
   border: 2px solid var(--border); transition: border-color .2s, transform .2s; }
@@ -370,41 +371,55 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
   #activity-feed { max-height:240px; }
   #ws-diff-modes { flex-wrap:wrap; }
 }
+button.nav-item { width:100%; text-align:left; background:transparent; border:0; font-size:14px; }
+button.primary:hover { background:#1c67db; }
+:is(button,input,select,textarea,summary,[tabindex]):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.df-item { width:100%; background:none; border:0; text-align:left; }
+.drop-target { outline:2px dashed var(--accent); outline-offset:-2px; }
+#move-status { overflow-wrap:anywhere; }
+#versions { margin:auto; width:min(620px,92vw); padding:18px; background:var(--bg2); color:var(--fg); border:1px solid var(--border); border-radius:8px; }
+#versions::backdrop { background:rgba(0,0,0,.6); }
+#versions h3, #version-status { overflow-wrap:anywhere; margin-bottom:10px; }
+#version-list { max-width:100%; margin:12px 0; }
+#version-content { white-space:pre-wrap; overflow-wrap:anywhere; max-height:45vh; overflow:auto; margin-bottom:12px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition:none !important; animation:none !important; }
+}
 </style>
 </head>
 <body>
 
 <div id="sidebar">
   <div id="logo">SHS <span>Code</span><span class="sub">Agent Platform · GUI</span></div>
-  <div id="nav">
-    <div class="nav-item active" data-panel="dashboard"><span class="ic">◧</span>Dashboard</div>
-    <div class="nav-item" data-panel="agent"><span class="ic">✦</span>Agent</div>
-    <div class="nav-item" data-panel="tasks"><span class="ic">⬢</span>Tasks</div>
-    <div class="nav-item" data-panel="team103"><span class="ic">⧉</span>Multi-agent · Team103</div>
-    <div class="nav-item" data-panel="workspace"><span class="ic">▤</span>Workspace</div>
-    <div class="nav-item" data-panel="capabilities"><span class="ic">+</span>Skills &amp; MCP</div>
-    <div class="nav-item" data-panel="terminal"><span class="ic">▸_</span>Terminal</div>
-    <div class="nav-item" data-panel="git"><span class="ic">⑂</span>Git</div>
-    <div class="nav-item" data-panel="github"><span class="ic">◉</span>GitHub</div>
-    <div class="nav-item" data-panel="qa"><span class="ic">✓</span>QA</div>
-    <div class="nav-item" data-panel="sessions"><span class="ic">◷</span>Sessions</div>
-    <div class="nav-item" data-panel="logs"><span class="ic">≣</span>Logs</div>
-    <div class="nav-item" data-panel="memory"><span class="ic">◈</span>Memory</div>
-    <div class="nav-item" data-panel="providers"><span class="ic">◇</span>Providers</div>
-    <div class="nav-item" data-panel="settings"><span class="ic">⚙</span>Settings</div>
-    <div class="nav-item" data-panel="help"><span class="ic">?</span>Help / Guide</div>
-  </div>
+  <nav id="nav" aria-label="Panels">
+    <button class="nav-item active" aria-current="page" data-panel="dashboard"><span class="ic">◧</span>Dashboard</button>
+    <button class="nav-item" data-panel="agent"><span class="ic">✦</span>Agent</button>
+    <button class="nav-item" data-panel="tasks"><span class="ic">⬢</span>Tasks</button>
+    <button class="nav-item" data-panel="team103"><span class="ic">⧉</span>Multi-agent · Team103</button>
+    <button class="nav-item" data-panel="workspace"><span class="ic">▤</span>Workspace</button>
+    <button class="nav-item" data-panel="capabilities"><span class="ic">+</span>Skills &amp; MCP</button>
+    <button class="nav-item" data-panel="terminal"><span class="ic">▸_</span>Terminal</button>
+    <button class="nav-item" data-panel="git"><span class="ic">⑂</span>Git</button>
+    <button class="nav-item" data-panel="github"><span class="ic">◉</span>GitHub</button>
+    <button class="nav-item" data-panel="qa"><span class="ic">✓</span>QA</button>
+    <button class="nav-item" data-panel="sessions"><span class="ic">◷</span>Sessions</button>
+    <button class="nav-item" data-panel="logs"><span class="ic">≣</span>Logs</button>
+    <button class="nav-item" data-panel="memory"><span class="ic">◈</span>Memory</button>
+    <button class="nav-item" data-panel="providers"><span class="ic">◇</span>Providers</button>
+    <button class="nav-item" data-panel="settings"><span class="ic">⚙</span>Settings</button>
+    <button class="nav-item" data-panel="help"><span class="ic">?</span>Help / Guide</button>
+  </nav>
   <div id="conn-status"><span class="dot off" id="ws-dot"></span><span id="ws-label">WebSocket idle</span></div>
 </div>
 
 <div id="nav-backdrop" onclick="toggleNav()" title="Close navigation"></div>
-<div id="nav-show-handle" onclick="toggleNav()" title="Show navigation (Ctrl+B)">☰ MENU</div>
+<button id="nav-show-handle" onclick="toggleNav()" title="Show navigation (Ctrl+B)" aria-controls="sidebar">☰ MENU</button>
 
-<div id="main">
+<div id="main" role="main" aria-labelledby="topbar-title">
   <div id="topbar">
     <button id="nav-toggle" onclick="toggleNav()" title="Hide navigation (Ctrl+B)"
-            aria-label="Toggle navigation" aria-expanded="true">☰</button>
-    <h2 id="topbar-title">Dashboard</h2>
+            aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="true">☰</button>
+    <h2 id="topbar-title" tabindex="-1">Dashboard</h2>
     <div class="meta">
       <span id="top-model"></span>
       <span id="top-project"></span>
@@ -494,9 +509,10 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         </div>
       </div>
       <div id="activity-col">
-        <div class="card" id="character-card">
-          <img id="character-avatar" src="/static/shs-agent-placeholder.svg"
-               data-avatar-src="https://github.com/SHS-Agent.png"
+        <label class="muted"><input type="checkbox" id="character-enabled" aria-controls="character-card" checked> Show activity character</label>
+        <div class="card" id="character-card" hidden>
+          <img id="character-avatar" referrerpolicy="no-referrer" src="/static/shs-agent-profile.jpg"
+               data-avatar-src="/static/shs-agent-profile.jpg"
                alt="SHS-Agent activity character">
           <div id="character-copy">
             <div id="character-state">Idle</div>
@@ -561,7 +577,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
         <button id="pipeline-stop" disabled>Stop pipeline</button>
         <span class="muted">Separate run without Agent chat context, tool blocks or interactive approvals.</span>
       </div>
-      <div id="pipeline-result" role="status"></div>
+      <div id="pipeline-result"><div id="pipeline-status" role="status"></div><div id="pipeline-live"></div></div>
     </div>
     <div class="tag-note">
       <b>Team103 architecture (honest):</b> 1 PM + 1 Architect + up to 100 <b>lightweight
@@ -614,10 +630,24 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
       <input id="file-filter" type="search" aria-label="Filter loaded files" placeholder="Filter loaded files" oninput="filterFiles()">
       <button class="sm" onclick="newFile()">New file</button>
       <button class="sm" onclick="openTerminal()">Project terminal</button>
+      <span class="muted" id="move-root">Drop into project root</span>
+      <span id="move-status" role="status"></span>
     </div>
     <div id="ws-layout">
       <div id="file-tree" title="Right-click or press Shift+F10 for file actions"></div>
       <dialog id="file-actions" aria-label="Workspace actions"></dialog>
+      <dialog id="versions" aria-labelledby="version-title">
+        <h3 id="version-title"></h3>
+        <div class="muted">Keep up to 20 text versions per path in the local journal. Saving a snapshot enables history on subsequent editor saves.</div>
+        <select id="version-list" aria-label="Saved versions"></select>
+        <pre id="version-content" tabindex="0" aria-label="Version preview"></pre>
+        <div id="version-status" role="status"></div>
+        <div class="row">
+          <button id="version-create" class="primary">Save snapshot</button>
+          <button id="version-restore" disabled>Restore version</button>
+          <button onclick="$('versions').close()">Close</button>
+        </div>
+      </dialog>
       <div id="file-view">
         <div id="file-view-head">
           <span id="fv-path">(no file selected)</span><span id="fv-size"></span>
@@ -625,6 +655,7 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
           <button class="sm primary" id="file-save" hidden onclick="saveFile()">Save file</button>
           <button class="sm" id="file-reload" disabled onclick="viewFile(openFile.path)">Reload</button>
           <button class="sm" id="file-attach" disabled onclick="attachWorkspace()" title="Attach selected editor text or the entire file">Add to context</button>
+          <button class="sm" id="file-versions" disabled onclick="fileVersions()">Versions</button>
           <span id="edit-status" role="status"></span>
         </div>
         <div id="file-content" class="empty">Select a file to view it.</div>
@@ -1115,6 +1146,11 @@ const NAV_KEY = 'shs-gui-nav-hidden';
 const mqMobile = window.matchMedia('(max-width: 820px)');
 function navApply(hidden) {
   document.body.classList.toggle('nav-hidden', hidden);
+  const sidebar = $('sidebar'), returnFocus = sidebar.contains(document.activeElement);
+  sidebar.inert = hidden;
+  $('main').inert = mqMobile.matches && !hidden;
+  if (hidden && returnFocus) $('nav-toggle').focus();
+  if (!hidden && mqMobile.matches) sidebar.querySelector('.active').focus();
   const btn = document.getElementById('nav-toggle');
   if (btn) {
     btn.title = hidden ? 'Show navigation (Ctrl+B)' : 'Hide navigation (Ctrl+B)';
@@ -1141,7 +1177,7 @@ function openPanel(id, focus) {
   if (focus) $(focus).focus();
 }
 document.addEventListener('keydown', e => {
-  if (e.isComposing || e.defaultPrevented || e.altKey) return;
+  if (e.isComposing || e.defaultPrevented || e.altKey || document.querySelector('dialog[open]')) return;
   if (e.ctrlKey || e.metaKey) {
     const key = e.key.toLowerCase();
     if (e.key === 'b' || e.key === 'B') toggleNav();
@@ -1160,15 +1196,21 @@ document.addEventListener('keydown', e => {
 
 const LOADERS = {};
 document.querySelectorAll('.nav-item').forEach(el => {
+  el.querySelector('.ic').setAttribute('aria-hidden', 'true');
+  el.setAttribute('aria-controls', 'panel-' + el.dataset.panel);
   el.onclick = () => {
-    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    const previous = document.querySelector('.nav-item.active');
+    previous.classList.remove('active');
+    previous.removeAttribute('aria-current');
+    el.setAttribute('aria-current', 'page');
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     el.classList.add('active');
     const id = el.dataset.panel;
     $('panel-' + id).classList.add('active');
     $('topbar-title').textContent = PANELS[id];
     if (LOADERS[id]) LOADERS[id]();
-    if (mqMobile.matches) navApply(true);   // drawer: close after picking a panel
+    if (mqMobile.matches) navApply(true);
+    $('topbar-title').focus();
   };
 });
 function refreshCurrent() {
@@ -1246,13 +1288,24 @@ function setBrowserState(state, provider, url) {
   }
 }
 (function loadAgentAvatar() {
-  const avatar = $('character-avatar');
-  const remote = avatar.dataset.avatarSrc;
-  if (!remote) return;
-  const probe = new Image();
-  probe.onload = () => { avatar.src = remote; };
-  probe.onerror = () => { avatar.dataset.avatarFallback = 'true'; };
-  probe.src = remote;
+  const toggle = $('character-enabled'), avatar = $('character-avatar');
+  const fallback = '/static/shs-agent-placeholder.svg', key = 'shs-gui-character';
+  try { toggle.checked = localStorage.getItem(key) !== 'off'; } catch {}
+  avatar.onerror = () => {
+    if (avatar.src === fallback) return;
+    avatar.dataset.avatarFallback = 'true';
+    avatar.src = fallback;
+  };
+  function apply() {
+    $('character-card').hidden = !toggle.checked;
+    delete avatar.dataset.avatarFallback;
+    avatar.src = toggle.checked ? avatar.dataset.avatarSrc : fallback;
+  }
+  toggle.onchange = () => {
+    apply();
+    try { localStorage.setItem(key, toggle.checked ? 'on' : 'off'); } catch {}
+  };
+  apply();
 })();
 
 function socketUrl(path) {
@@ -1261,7 +1314,9 @@ function socketUrl(path) {
   return `${proto}//${location.host}/ws/${path}${key}`;
 }
 function wsUrl(sessionId) {
-  return socketUrl(`chat/${encodeURIComponent(sessionId)}`);
+  const url = new URL(socketUrl(`chat/${encodeURIComponent(sessionId)}`));
+  url.searchParams.set('frames', '1');
+  return url.href;
 }
 function agentConnect(sessionId) {
   clearTimeout(reconnectTimer);
@@ -1270,6 +1325,7 @@ function agentConnect(sessionId) {
     clearContext();
     $('chat-msgs').replaceChildren(); $('activity-feed').replaceChildren();
     $('run-step').textContent = $('run-reason').textContent = $('run-tools').textContent = '—';
+    $('browser-image').removeAttribute('src');
     $('browser-image').style.display = 'none';
     $('browser-empty').style.display = 'grid';
     setBrowserState('idle', 'not started', '—');
@@ -1418,14 +1474,15 @@ function handleEvent(f) {
   if (ev === 'browser_action') {
     setBrowserState(f.action || 'working', f.provider, f.url);
   }
-  if (ev === 'browser_screenshot') {
+  if (ev === 'browser_end') setBrowserState('closed', f.provider);
+  if (ev === 'browser_frame' || ev === 'browser_screenshot') {
     if (f.image) {
       $('browser-image').src = 'data:image/jpeg;base64,' + f.image;
       $('browser-image').style.display = 'block';
       $('browser-empty').style.display = 'none';
     }
     setBrowserState('live', f.provider, f.url);
-    actLine('▣ browser screenshot updated', 'ok');
+    if (ev === 'browser_screenshot') actLine('▣ browser screenshot updated', 'ok');
   }
   if (ev === 'browser_error') {
     setBrowserState('error', f.provider, f.url);
@@ -1739,17 +1796,17 @@ function runPipeline() {
   const goal = $('pipeline-goal').value.trim();
   const mode = $('pipeline-mode').value;
   const roles = [...document.querySelectorAll('#pipeline-roles :checked')].map(el => el.value);
-  const result = $('pipeline-result');
-  if (!goal || !roles.length) { result.textContent = 'Enter a goal and select at least one role.'; return; }
+  const status = $('pipeline-status'), stop = $('pipeline-stop');
+  if (!goal || !roles.length) { status.textContent = 'Enter a goal and select at least one role.'; return; }
   if (mode === 'build' && !confirm('Run with auto-approved tools outside Agent chat?')) return;
   const controls = document.querySelectorAll('#pipeline-roles input, #pipeline-mode, #pipeline-goal, #pipeline-run');
   controls.forEach(el => el.disabled = true);
-  result.innerHTML = `<div id="pipeline-status">Connecting…</div><div id="pipeline-live">
+  status.textContent = 'Connecting…';
+  $('pipeline-live').innerHTML = `
     <section id="pipeline-plan"><h4>Planning</h4></section>
     <section id="pipeline-diagnostics"><h4>Debug</h4><div class="muted" id="pipeline-issues"></div>
       <button id="pipeline-debug" class="sm" disabled>Draft in Agent</button></section>
-    <section id="pipeline-review"><h4>Review</h4></section></div>`;
-  const status = $('pipeline-status'), stop = $('pipeline-stop');
+    <section id="pipeline-review"><h4>Review</h4></section>`;
   const panels = {product_manager:'plan', architect:'plan', engineer:'diagnostics', qa:'review'};
   const stages = new Map();
   for (const role of roles) {
@@ -1810,7 +1867,14 @@ function runPipeline() {
   }
   socket.onmessage = event => {
     const frame = JSON.parse(event.data);
-    if (frame.type === 'stage') {
+    if (frame.type === 'delta') {
+      const stage = stages.get(frame.role_name);
+      if (!stage.output) stage.detail.open = true;
+      stage.output += frame.text;
+      const pre = stage.detail.querySelector('pre');
+      if (pre.firstChild) pre.firstChild.appendData(frame.text);
+      else pre.textContent = frame.text;
+    } else if (frame.type === 'stage') {
       const stage = stages.get(frame.role_name);
       Object.assign(stage, frame);
       if (frame.output) stage.detail.open = frame.status !== 'completed' || frame.role_name !== 'engineer';
@@ -1945,7 +2009,11 @@ let WS_DIFF = { mode: 'unstaged', files: [], loaded: false };
 function wsShowTab(tab) {
   workspaceTab = tab;
   const changes = tab === 'changes', resources = tab === 'artifacts' || tab === 'tasks';
-  document.querySelectorAll('.ws-tab').forEach(b => b.classList.toggle('active', b.id === 'ws-tab-' + tab));
+  document.querySelectorAll('.ws-tab').forEach(b => {
+    const selected = b.id === 'ws-tab-' + tab;
+    b.classList.toggle('active', selected);
+    b.setAttribute('aria-pressed', String(selected));
+  });
   $('file-tools').style.display = $('ws-layout').style.display = tab === 'files' ? 'flex' : 'none';
   $('ws-diff-layout').style.display = $('ws-diff-modes').style.display = changes ? 'flex' : 'none';
   $('ws-project').disabled = changes;
@@ -2002,7 +2070,7 @@ async function wsLoadDiff() {
   }
   list.innerHTML = '';
   files.forEach(f => {
-    const item = document.createElement('div');
+    const item = document.createElement('button');
     item.className = 'df-item';
     const stCls = f.status === '??' ? 'st-U' : 'st-' + (f.status[0] === 'R' ? 'M' : f.status[0]);
     const label = f.status === '??' ? 'N' : f.status[0];
@@ -2066,11 +2134,52 @@ function wsShowFileDiff(f) {
     c.textContent = f.binary ? 'Binary file — no text diff.' : '(no textual changes)';
   }
 }
+let draggedPath = null;
+function fileDropTarget(item, directory) {
+  item.ondragover = event => {
+    if (!draggedPath) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    item.classList.add('drop-target');
+  };
+  item.ondragleave = () => item.classList.remove('drop-target');
+  item.ondrop = event => {
+    item.classList.remove('drop-target');
+    if (!draggedPath) return;
+    event.preventDefault();
+    moveFile(draggedPath, directory || projectPath);
+  };
+}
+fileDropTarget($('move-root'));
+async function moveFile(path, directory) {
+  const status = $('move-status');
+  if (savingFile || dirtyFile()) { status.textContent = 'Save your edits before moving files.'; return; }
+  if (!confirm(`Move ${path} into ${directory}/? Version history stays at the old path.`)) return;
+  const movingOpenFile = openFile?.path === path;
+  savingFile = editor.readOnly = true;
+  fileRequest++;
+  status.textContent = 'Moving…';
+  const data = await apiPost('/workspace/move', {path, directory}).catch(e => ({error:e.message}));
+  savingFile = editor.readOnly = false;
+  if (!data.path) { status.textContent = providerError(data, 'Move failed'); return; }
+  status.textContent = 'Moved to ' + data.path;
+  if (movingOpenFile) viewFile(data.path);
+  WS_DIFF.loaded = false;
+  wsUpdateChangesBadge();
+  await loadDir(projectPath, $('file-tree'));
+  $('file-filter').focus();
+}
 function fileActions(entry, item) {
   const dialog = $('file-actions');
   dialog.textContent = entry.path;
   actionButton(dialog, entry.dir ? 'Toggle folder' : 'Open file', () => {
     dialog.close(); item.click();
+  });
+  if (!entry.dir) actionButton(dialog, 'Move to folder', () => {
+    const directory = prompt('Existing folder relative to workspace root (use . for root)', projectPath);
+    if (!directory) return;
+    dialog.close();
+    moveFile(entry.path, directory);
   });
   const copy = actionButton(dialog, 'Copy relative path', async () => {
     try { await navigator.clipboard.writeText(entry.path); dialog.close(); }
@@ -2098,7 +2207,20 @@ async function loadDir(path, el, initial) {
     item.onkeydown = ev => {
       if (ev.shiftKey && ev.key === 'F10') item.oncontextmenu(ev);
     };
-    if (e.dir) item.setAttribute('aria-expanded', 'false');
+    item.setAttribute('aria-haspopup', 'dialog');
+    item.setAttribute('aria-keyshortcuts', 'Shift+F10');
+    if (e.dir) {
+      item.setAttribute('aria-expanded', 'false');
+      fileDropTarget(item, e.path);
+    } else {
+      item.draggable = true;
+      item.ondragstart = event => {
+        draggedPath = e.path;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-workspace-file', e.path);
+      };
+      item.ondragend = () => { draggedPath = null; };
+    }
     item.innerHTML = `<span>${e.dir ? '▸' : '·'}</span>${esc(e.name)} <span class="muted" style="margin-left:auto">${e.dir ? '' : fmtSize(e.size)}</span>`;
     item.onclick = async (ev) => {
       ev.stopPropagation();
@@ -2156,7 +2278,7 @@ function showFile(file) {
   $('fv-size').textContent = file ? fmtSize(file.size) + (file.truncated ? ' (truncated)' : '') : '';
   $('file-save').hidden = true;
   $('file-reload').disabled = !file;
-  $('file-attach').disabled = !file?.revision;
+  $('file-attach').disabled = $('file-versions').disabled = !file?.revision;
   const mixed = file?.content.includes('\r') && /[\r\n]/.test(file.content.replace(/\r\n/g, ''));
   $('file-edit').disabled = !file?.revision || mixed;
   $('edit-status').textContent = file && $('file-edit').disabled ? 'Read-only preview' : '';
@@ -2204,7 +2326,7 @@ async function saveFile() {
     return;
   }
   openFile = data;
-  $('file-reload').disabled = false;
+  $('file-reload').disabled = $('file-versions').disabled = false;
   $('fv-size').textContent = fmtSize(data.size);
   $('edit-status').textContent = 'Saved';
   if (!revision) {
@@ -2213,6 +2335,65 @@ async function saveFile() {
   }
   WS_DIFF.loaded = false;
   wsUpdateChangesBadge();
+}
+async function fileVersions() {
+  if (savingFile || dirtyFile()) { $('edit-status').textContent = 'Save edits before opening versions.'; return; }
+  const {path, revision} = openFile;
+  const dialog = $('versions'), list = $('version-list'), preview = $('version-content');
+  const create = $('version-create'), restore = $('version-restore'), status = $('version-status');
+  const url = '/workspace/versions?path=' + encodeURIComponent(path);
+  const active = () => dialog.open && list.onchange === inspect;
+  $('version-title').textContent = 'Versions · ' + path;
+  async function inspect() {
+    const id = list.value;
+    preview.textContent = '';
+    restore.disabled = true;
+    if (!id) return;
+    const data = await api(url + '&version=' + id).catch(e => ({error:e.message}));
+    if (!active() || list.value !== id) return;
+    if (!data.revision) { status.textContent = providerError(data, 'Preview failed'); return; }
+    preview.textContent = data.content;
+    restore.disabled = data.revision === revision;
+  }
+  async function refresh() {
+    list.replaceChildren();
+    preview.textContent = '';
+    restore.disabled = create.disabled = true;
+    status.textContent = 'Loading…';
+    const data = await api(url).catch(e => ({error:e.message}));
+    if (!active()) return;
+    if (!data.versions) { status.textContent = providerError(data, 'History unavailable'); return; }
+    for (const v of data.versions) {
+      const when = new Date(v.created_at * 1000).toLocaleString();
+      list.add(new Option(`${when} · ${fmtSize(v.size)} · ${v.revision.slice(0,8)}${v.revision === revision ? ' (current)' : ''}`, v.id));
+    }
+    create.disabled = data.versions[0]?.revision === revision;
+    status.textContent = list.length ? '' : 'No snapshots yet.';
+    await inspect();
+  }
+  list.onchange = inspect;
+  create.onclick = async () => {
+    create.disabled = true;
+    const data = await apiPost('/workspace/versions', {path, revision}).catch(e => ({error:e.message}));
+    if (!active()) return;
+    if (!data.revision) { status.textContent = providerError(data, 'Snapshot failed'); return; }
+    await refresh();
+  };
+  restore.onclick = async () => {
+    if (!confirm(`Replace ${path} with this version?`)) return;
+    savingFile = create.disabled = restore.disabled = list.disabled = true;
+    const body = JSON.stringify({path, revision, content:preview.textContent});
+    const data = await api('/workspace/file', {method:'PUT', body}).catch(e => ({error:e.message}));
+    savingFile = list.disabled = false;
+    if (!data.revision) { status.textContent = providerError(data, 'Restore failed'); return; }
+    dialog.close();
+    showFile(data);
+    $('edit-status').textContent = 'Version restored';
+    WS_DIFF.loaded = false;
+    wsUpdateChangesBadge();
+  };
+  dialog.showModal();
+  await refresh();
 }
 function attachWorkspace() {
   const {selectionStart:start, selectionEnd:end} = editor;

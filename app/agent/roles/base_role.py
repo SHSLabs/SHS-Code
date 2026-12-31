@@ -28,7 +28,7 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from app.logger import logger
 from app.schema import RoleDecision
@@ -110,6 +110,7 @@ class BaseRole(ABC):
 
     def __init__(self, bus: RoleMessageBus, mode: Optional[str] = None) -> None:
         self.bus    = bus
+        self.on_delta: Callable[[str], None] | None = None
         # v3.1: orchestrator mode propagation — Engineer/QA sub-agents used
         # to always run BUILD even when the user chose --mode plan (approval
         # gating silently bypassed).
@@ -233,7 +234,7 @@ class BaseRole(ABC):
         from app.schema import Message
         if extra_context:
             self.memory.add(Message.user(extra_context))
-        response = await self.llm.ask(self.memory.messages)
+        response = await self.llm.ask(self.memory.messages, on_delta=self.on_delta)
         self.memory.add(response)
         return response.content or ""
 

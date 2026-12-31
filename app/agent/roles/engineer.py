@@ -95,6 +95,7 @@ Rules:
         agent_mode = (AgentMode.PLAN
                       if getattr(self, "mode", None) == "plan" else AgentMode.BUILD)
         engineer_agent = SHSCode(mode=agent_mode)
+        engineer_agent.on_delta = self.on_delta
         # v3.1 REQUEST-BUDGET FIX: the design ALREADY contains the
         # Architect's [TASK-N] plan — the sub-agent's own LLM planner call
         # duplicated it at the cost of a full request slot (~30s under
@@ -135,6 +136,7 @@ Rules:
             # redid work). Continue the SAME session instead.
             retry_sid = getattr(engineer_agent, "_session_id", None)
             engineer_agent2 = SHSCode(mode=agent_mode, session_id=retry_sid)
+            engineer_agent2.on_delta = self.on_delta
             engineer_agent2._force_heuristic_plan = True
             try:
                 implementation_result = await engineer_agent2.run(

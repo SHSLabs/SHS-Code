@@ -92,6 +92,7 @@ Your output MUST include:
         agent_mode = (AgentMode.PLAN
                       if getattr(self, "mode", None) == "plan" else AgentMode.BUILD)
         qa_agent = SHSCode(mode=agent_mode)
+        qa_agent.on_delta = self.on_delta
         qa_agent._force_heuristic_plan = True
         try:
             qa_result = await qa_agent.run(

@@ -172,6 +172,14 @@ Most chat assistants *answer*. SHS-Code **executes**.
 
 ---
 
+# ✨ Transformation Slice 12 — Host workflow gaps
+
+Slice 12 adds incremental multi-agent role previews; continuous browser frames during active browser use in an opted-in GUI; an activity-character switch and bundled SHS-Agent portrait; text artifact snapshots with up to 20 retained versions; workspace file drag-and-drop moves; keyboard, focus and reduced-motion improvements; and opt-in native Windows/macOS signing commands.
+
+See [NEW-FEATURES.md](NEW-FEATURES.md) and [TRANSFORM-CHECKLIST.md](TRANSFORM-CHECKLIST.md) for the verified paths, platform boundaries and remaining acceptance gaps.
+
+---
+
 # ✨ Transformation Slice 10 — Native Responses API & Speed
 
 Slice 10 improves the provider boundary and common agent-loop hot paths without changing the public Chat-shaped agent contract.

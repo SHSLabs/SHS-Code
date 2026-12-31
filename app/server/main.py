@@ -20,6 +20,7 @@ import base64
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -197,10 +198,15 @@ class ConnectionManager:
     def disconnect(self, session_id: str) -> None:
         self.active.pop(session_id, None)
 
+    def frame_viewers(self, session_id: str) -> list[WebSocket]:
+        return [ws for ws in self.active.get(session_id, []) if getattr(ws.state, 'live_frames', False)]
+
     async def send(self, session_id: str, data: dict) -> None:
         """Fan a frame out to every socket watching this session."""
         payload = json.dumps(data)
-        for ws in list(self.active.get(session_id, [])):
+        viewers = (self.frame_viewers(session_id) if data.get('type') == 'browser_frame'
+                   else list(self.active.get(session_id, [])))
+        for ws in viewers:
             try:
                 await ws.send_text(payload)
             except Exception:
@@ -282,6 +288,20 @@ class StreamingSHSCode:
         self.last_state: str = ""
         self.last_step_count: int = 0
         self.last_error: Optional[str] = None
+        self._browser = None
+        self._frames: asyncio.Task | None = None
+
+    async def _stream_browser(self) -> None:
+        while True:
+            if manager.frame_viewers(self.session_id):
+                frame = await self._browser.live_frame()
+                if frame:
+                    # Await transport backpressure; never enqueue images on the activity bus.
+                    await manager.send(self.session_id, {
+                        'type': 'browser_frame', 'event': 'browser_frame',
+                        'session_id': self.session_id, 'ts': time.time(), **frame,
+                    })
+            await asyncio.sleep(0.5)
 
     def _activity_bridge(self, kind: str, data: dict) -> None:
         if kind not in self._FORWARDED:
@@ -301,6 +321,11 @@ class StreamingSHSCode:
         # fire-and-forget: bridge onto the running loop
         try:
             loop = asyncio.get_running_loop()
+            if ev_sid == self.session_id and self._browser is not None:
+                if kind == 'browser_action' and (self._frames is None or self._frames.done()):
+                    self._frames = loop.create_task(self._stream_browser())
+                elif kind == 'browser_end' and self._frames:
+                    self._frames.cancel()
             loop.create_task(manager.send(self.session_id, frame))
         except RuntimeError:
             pass
@@ -317,6 +342,9 @@ class StreamingSHSCode:
             agent._max_steps_explicit = True
             agent._max_steps_source = 'request'
 
+        from app.tool.browser_use_tool import BrowserUseTool
+        browser = agent.tools.get('browser_use') if hasattr(agent, 'tools') else None
+        self._browser = browser if isinstance(browser, BrowserUseTool) else None
         original_step = agent.step
 
         async def patched_step():
@@ -384,6 +412,10 @@ class StreamingSHSCode:
             agent.step = original_step
             ActivityBus.unsubscribe(self._activity_bridge)
             self._active_bridges.pop(self.session_id, None)
+            if self._frames:
+                self._frames.cancel()
+                await asyncio.gather(self._frames, return_exceptions=True)
+            self._browser = None
 
 
 class RunRequest(BaseModel):
@@ -784,6 +816,74 @@ async def require_workspace_write(request: Request, _: None = Depends(require_ap
         raise HTTPException(403, 'Workspace writes require a trusted origin.')
 
 
+class WorkspaceMove(BaseModel):
+    path: str
+    directory: str
+
+
+@app.post('/workspace/move', dependencies=[Depends(require_workspace_write)])
+async def move_workspace_file(req: WorkspaceMove):
+    source = _literal_workspace_file(req.path)
+    folder = _literal_workspace_file(req.directory)
+    if not source.is_file() or not folder.is_dir():
+        raise HTTPException(400, 'Choose a file and an existing destination folder.')
+    target = folder / source.name
+    try:
+        # Unlike rename on POSIX, link never overwrites an existing destination.
+        os.link(source, target, follow_symlinks=False)
+        try:
+            source.unlink()
+        except OSError:
+            target.unlink()
+            raise
+    except FileExistsError as exc:
+        raise HTTPException(409, 'File already exists in that folder.') from exc
+    except OSError as exc:
+        raise HTTPException(400, 'Cannot move file. Check permissions and filesystem support.') from exc
+    return {'path': target.relative_to(Path.cwd()).as_posix()}
+
+
+class ArtifactSnapshot(BaseModel):
+    path: str
+    revision: str
+
+
+def _save_version(target: Path, current: dict, *, tracked_only: bool = False):
+    from app.state import Journal
+    try:
+        Journal.get().snapshot_artifact(target, current['revision'], current['content'].encode(),
+                                        tracked_only=tracked_only)
+    except sqlite3.Error as exc:
+        raise HTTPException(500, 'Could not store artifact version.') from exc
+
+
+@app.post('/workspace/versions', dependencies=[Depends(require_workspace_write)])
+async def snapshot_workspace_file(req: ArtifactSnapshot):
+    target = _literal_workspace_file(req.path)
+    current = _file_snapshot(req.path, target, _EDITOR_BYTES)
+    if current['revision'] != req.revision:
+        raise HTTPException(409, 'File changed or is read-only. Reload before taking a snapshot.')
+    _save_version(target, current)
+    return {'revision': req.revision}
+
+
+@app.get('/workspace/versions', dependencies=[Depends(require_api_key)])
+async def workspace_versions(path: str, version: int | None = None):
+    from app.state import Journal
+    target = _literal_workspace_file(path)
+    journal = Journal.get()
+    if version is None:
+        versions = await journal.query_sql(
+            'SELECT id,created_at,revision,length(content) AS size FROM artifact_versions '
+            'WHERE path=? ORDER BY id DESC LIMIT 20', (str(target),))
+        return {'versions': versions}
+    rows = await journal.query_sql(
+        'SELECT revision,content FROM artifact_versions WHERE path=? AND id=?', (str(target), version))
+    if not rows:
+        raise HTTPException(404, 'Version not found for this file.')
+    return {'revision': rows[0]['revision'], 'content': rows[0]['content'].decode()}
+
+
 @app.put('/workspace/file', dependencies=[Depends(require_workspace_write)])
 async def save_workspace_file(req: WorkspaceEdit):
     target = _literal_workspace_file(req.path)
@@ -807,6 +907,8 @@ async def save_workspace_file(req: WorkspaceEdit):
                 with f:
                     f.write(data)
                 temp.chmod(stat.S_IMODE(mode) & 0o777)
+                outputs = {'artifacts', 'reports', 'outputs', 'workspace'}
+                _save_version(target, current, tracked_only=outputs.isdisjoint(Path(req.path).parts[:-1]))
                 temp.replace(target)
             finally:
                 temp.unlink(missing_ok=True)
@@ -1360,14 +1462,17 @@ class TerminalRequest(BaseModel):
     cwd: str = '.'
 
 
-async def _gui_socket(ws: WebSocket) -> bool:
+def _trusted_gui_peer(ws: WebSocket) -> bool:
     origin = ws.headers.get('origin')
     scheme = 'https' if ws.url.scheme == 'wss' else 'http'
     if origin is not None and origin != f'{scheme}://{ws.url.netloc}':
-        await ws.close(code=1008)
         return False
-    if not _API_KEY and (ws.url.hostname not in ('localhost', '127.0.0.1', '::1')
-                         or not ws.client or ws.client.host not in ('127.0.0.1', '::1')):
+    return bool(_API_KEY or (ws.url.hostname in ('localhost', '127.0.0.1', '::1')
+                             and ws.client and ws.client.host in ('127.0.0.1', '::1')))
+
+
+async def _gui_socket(ws: WebSocket) -> bool:
+    if not _trusted_gui_peer(ws):
         await ws.close(code=1008)
         return False
     if not await _auth_ws(ws):
@@ -1743,6 +1848,19 @@ async def _run_pipeline(goal: str, mode: str, **options):
 
 async def _stream_pipeline(ws: WebSocket, req: MultiAgentRequest):
     events = asyncio.Queue()
+    pending = {}
+
+    def delta(role, text):
+        if not text:
+            return
+        # Coalesce bursts behind a slow socket without dropping the final report.
+        if role in pending:
+            pending[role].append(text)
+        elif events.qsize() >= 64:
+            pending[role] = [text]
+            events.put_nowait({'type': 'delta', 'role_name': role})
+        else:
+            events.put_nowait({'type': 'delta', 'role_name': role, 'text': text})
 
     def stage(status):
         def publish(role, output=''):
@@ -1752,7 +1870,7 @@ async def _stream_pipeline(ws: WebSocket, req: MultiAgentRequest):
     async def produce():
         try:
             result = await _run_pipeline(
-                req.goal, req.mode, pipeline=req.roles,
+                req.goal, req.mode, pipeline=req.roles, on_stage_delta=delta,
                 on_stage_start=stage('running'), on_stage_complete=stage('completed'),
                 on_stage_error=stage('error'), on_stage_skipped=stage('skipped'))
             events.put_nowait({'type': 'complete', 'pipeline': result.model_dump()})
@@ -1766,8 +1884,10 @@ async def _stream_pipeline(ws: WebSocket, req: MultiAgentRequest):
     try:
         while True:
             event = await events.get()
+            if event['type'] == 'delta' and 'text' not in event:
+                event['text'] = ''.join(pending.pop(event['role_name']))
             await ws.send_json(event)
-            if event['type'] != 'stage':
+            if event['type'] in ('complete', 'error'):
                 return
     finally:
         run.cancel()
@@ -1928,6 +2048,8 @@ async def chat_websocket_endpoint(websocket: WebSocket, session_id: str):
 
     await websocket.accept()
 
+    websocket.state.live_frames = (websocket.query_params.get('frames') == '1'
+                                   and _trusted_gui_peer(websocket))
     # Register connection — main manager for agent events (v4.0.1 fix)
     manager.active.setdefault(session_id, []).append(websocket)
     # plus the canvas viewer registry (existing behaviour)

@@ -138,6 +138,21 @@ class BrowserUseTool(BaseTool):
             await self.cleanup()
             raise
 
+    async def live_frame(self) -> dict[str, str] | None:
+        page = self._page
+        if page is None or page.is_closed():
+            return None
+        from playwright.async_api import Error
+        try:
+            image = await page.screenshot(type='jpeg', quality=50, scale='css', timeout=1500)
+        except Error:
+            # Navigation or tab closure can interrupt a capture.
+            return None
+        if page is not self._page or page.is_closed() or len(image) > 256 * 1024:
+            return None
+        return {'image': base64.b64encode(image).decode('ascii'),
+                'provider': self._provider, 'url': page.url[:1024]}
+
     async def execute(self, action: str, url: Optional[str] = None,
                       selector: Optional[str] = None, text: Optional[str] = None,
                       js_code: Optional[str] = None, pixels: int = 600, **_: Any) -> ToolResult:

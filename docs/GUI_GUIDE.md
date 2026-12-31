@@ -185,7 +185,7 @@ messages and the agent's **final answers**, streaming live). Right: the
 **activity feed** — the agent's internal work log (every tool call, file
 change, step), which is deliberately kept **separate from your conversation**.
 The **Run Progress** card tracks status / step / finish reason / tool calls.
-Buttons: **New** (fresh session), **■ Cancel run** (stop — nothing is lost).
+Buttons: **New** (fresh session), **■ Cancel run** (stop — nothing is lost). Turn off **Show activity character** to hide the activity portrait; that also stops loading its bundled image.
 
 ### ⬢ Tasks
 Every job the agent has run, with its **true lifecycle status**. Click any task
@@ -198,7 +198,7 @@ For **very large goals** (e.g. "migrate this whole project to Python 3.12").
 Your goal is decomposed by a PM step, ordered into dependency waves by an
 Architect step, executed by many lightweight engineer workers with dynamic
 concurrency, and checked by a QA gate. The panel shows the honest result:
-QA pass/fail, how many tasks, peak workers, conflicts, unresolved items.
+QA pass/fail, how many tasks, peak workers, conflicts, unresolved items. The four built-in roles also show incremental text while each stage is running; the final stage output replaces its live preview.
 
 ### ▤ Workspace
 Two tabs at the top:
@@ -206,7 +206,7 @@ Two tabs at the top:
 - **Files** — a browser for the server's working folder. Click folders to
   expand, click a file to view its contents (large files are truncated
   for safety). You cannot escape the workspace folder — path traversal
-  is blocked.
+  is blocked. Drag a file onto an existing folder or **Drop into project root** to move it. The move refuses an existing destination and requires saved edits; right-click or press Shift+F10 for a folder-path move action. **Versions** stores a current text snapshot and then retains up to 20 pre-save revisions in the server journal; loading the history is optional, and restore rejects stale files.
 - **Changes** — a diff-viewer (v4.2.0): it shows exactly *what changed*
   in your project, like a before/after comparison. Every changed file is
   listed with a colored letter — **M** (modified), **A** (added),
@@ -351,7 +351,7 @@ installation identity).
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Cmd</kbd>+<kbd>B</kbd> | Hide or show the left navigation |
 | <kbd>Enter</kbd> | Send the message (Agent panel input) |
 | <kbd>Shift</kbd>+<kbd>Enter</kbd> | New line inside the message input |
-| <kbd>Esc</kbd> | Close the navigation drawer (small screens) |
+| <kbd>Esc</kbd> | Close the navigation drawer (small screens) or the open dialog |
 | <kbd>↻ Refresh</kbd> | Button in the top bar — reloads the current panel's data |
 
 ## 12. Where your data lives
@@ -364,8 +364,9 @@ installation identity).
 | System diagnostics | rotating log files | Logs panel |
 | API keys / tokens | encrypted/secrets store, 0600 | Settings (masked) |
 
-Nothing is stored in the browser except your **navigation preference**
-(hidden or shown) — sessions and data always live with the server, so you can
+Only interface preferences (navigation visibility and character visibility) are
+stored in this browser's local storage. Artifact snapshots and sessions live on
+the server. You can
 open the GUI from any browser and continue seamlessly.
 
 ## 13. Troubleshooting

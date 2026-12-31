@@ -168,8 +168,11 @@ def test_gui_has_live_browser_character_and_fallback_contract():
     assert 'id="browser-image"' in gui
     assert 'id="character-avatar"' in gui
     assert "browser_screenshot" in gui
+    assert "browser_frame" in gui
     assert "character-pulse" in gui
-    assert "data-avatar-src=\"https://github.com/SHS-Agent.png\"" in gui
+    assert 'src="/static/shs-agent-profile.jpg"' in gui
+    assert 'data-avatar-src="/static/shs-agent-profile.jpg"' in gui
+    assert 'id="character-enabled"' in gui
     assert "shs-agent-placeholder.svg" in gui
 
 

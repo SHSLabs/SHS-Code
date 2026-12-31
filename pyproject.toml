@@ -138,6 +138,7 @@ include = ["app*"]
 app = [
     "server/static/*.html",
     "server/static/*.svg",
+    "server/static/*.jpg",
     "skills/builtin/*.md",
     "skills/builtin/*.yaml",
     "migrations/*.ini",

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] — 2026-12-31
 
+### Transformation Slice 12 — host workflow gaps
+
+- Added per-role token deltas to the multi-agent pipeline WebSocket while preserving stage reports and the REST response.
+- Added bounded, viewer-opt-in browser frames for trusted GUI clients while the agent browser is active.
+- Bundled the SHS-Agent portrait with an off switch; added file moves, conflict-checked artifact history, keyboard navigation, visible focus and reduced-motion support.
+- Added dry-run and opt-in code-signing / installer verification configuration for Windows and macOS. No installer was built, signed, distributed or certified.
+- Added local Chromium and fixture coverage; desktop OS, live-provider, screen-reader and production-signing acceptance remain open.
+
 ### Transformation Slice 10 — native Responses API and speed improvements
 
 - Added a native OpenAI Responses-format client path for OpenAI and universal providers, including reasoning items, encrypted reasoning continuity, function calls, and streamed output events.

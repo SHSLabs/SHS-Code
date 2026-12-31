@@ -84,6 +84,14 @@ CREATE TABLE IF NOT EXISTS journal (
 );
 CREATE INDEX IF NOT EXISTS idx_journal_task ON journal(task_id, ts);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    revision TEXT NOT NULL,
+    content BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_versions ON artifact_versions(path, id);
 """
 
 # statuses: queued | in_progress | paused | completed | partial | failed | interrupted
@@ -190,6 +198,25 @@ class Journal:
             conn = self._connection()
             cur = conn.execute(sql, params)
             return [dict(r) for r in cur.fetchall()]
+
+    def snapshot_artifact(self, path: Path, revision: str, content: bytes, *, tracked_only: bool = False) -> None:
+        key = str(path)
+        with self._rl, self._connection() as conn:
+            last = conn.execute(
+                'SELECT revision FROM artifact_versions WHERE path=? ORDER BY id DESC LIMIT 1',
+                (key,),
+            ).fetchone()
+            if (tracked_only and not last) or (last and last['revision'] == revision):
+                return
+            conn.execute(
+                'INSERT INTO artifact_versions(path,created_at,revision,content) VALUES(?,?,?,?)',
+                (key, time.time(), revision, content),
+            )
+            conn.execute(
+                'DELETE FROM artifact_versions WHERE path=? AND id NOT IN '
+                '(SELECT id FROM artifact_versions WHERE path=? ORDER BY id DESC LIMIT 20)',
+                (key, key),
+            )
 
     # Public typed-SQL surface (Phase 2: TaskGraph + planner use this
     # instead of reaching into private plumbing).
