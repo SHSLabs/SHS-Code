@@ -146,7 +146,17 @@ td { padding: 8px 10px; border-bottom: 1px solid var(--border); font-family: var
 tr:hover td { background: rgba(88,166,255,.04); }
 tr.clickable { cursor: pointer; }
 /* ── Chat ── */
-#agent-layout { display: flex; gap: 14px; height: calc(100vh - 46px - 40px); }
+#panel-agent.active { display:flex; flex-direction:column; height:100%; }
+#agent-layout { display:flex; gap:14px; flex:1; min-height:560px; }
+#turn-settings { margin-bottom:10px; }
+#turn-settings :is(select,input) { min-width:0; max-width:min(100%,240px); }
+#agent-run-state { overflow-wrap:anywhere; }
+#message-actions { margin:auto; padding:16px; max-width:90vw; color:var(--fg); background:var(--bg2); border:1px solid var(--border); border-radius:8px; }
+#message-actions::backdrop { background:rgba(0,0,0,.45); }
+#message-actions button { display:block; width:100%; margin-top:8px; }
+#session-filter { max-width:100%; margin-bottom:10px; }
+#sessions-list { overflow-x:auto; }
+.msg:focus-visible { outline:2px solid var(--accent); }
 #chat-col { flex: 1.6; display: flex; flex-direction: column; background: var(--bg2);
   border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 #chat-msgs { flex: 1; overflow-y: auto; padding: 18px; display: flex;
@@ -177,7 +187,15 @@ tr.clickable { cursor: pointer; }
 #character-avatar { width: 64px; height: 64px; border-radius: 18px; object-fit: cover;
   border: 2px solid var(--border); transition: border-color .2s, transform .2s; }
 @media (prefers-reduced-motion: no-preference) {
-  #character-avatar.character-pulse { animation: character-pulse 1.2s ease-in-out infinite; }
+  .character-idle #character-avatar { animation:character-pulse 5s ease-in-out infinite; }
+  .character-thinking #character-avatar { animation:ponder 2.6s ease-in-out infinite; }
+  .character-tool-running #character-avatar { animation:work 1s ease-in-out infinite; }
+  .character-waiting-for-permission #character-avatar { animation:attention 2s ease-out infinite; }
+  .character-streaming #character-avatar { animation:speak .85s ease-in-out infinite; }
+  .character-success #character-avatar { animation:celebrate .65s ease-out; }
+  .character-partial #character-avatar { animation:pause .6s ease-out; }
+  .character-error #character-avatar { animation:shake .4s ease-out; }
+  .character-offline #character-avatar { animation:disconnect .5s ease-in; }
 }
 #character-copy { min-width: 0; }
 #character-state { font-size: 15px; font-weight: 700; }
@@ -187,7 +205,17 @@ tr.clickable { cursor: pointer; }
 .character-success #character-avatar { border-color: var(--green); }
 .character-partial #character-avatar { border-color: var(--yellow); }
 .character-error #character-avatar, .character-offline #character-avatar { border-color: var(--red); }
-@keyframes character-pulse { 50% { transform: translateY(-3px) scale(1.04); } }
+.character-waiting-for-permission #character-avatar { border-color:var(--yellow); }
+.character-offline #character-avatar { filter:grayscale(1); opacity:.65; }
+@keyframes character-pulse { 50% { transform:translateY(-2px); } }
+@keyframes ponder { 30%,55% { transform:rotate(-7deg) translateY(-3px); } 80% { transform:rotate(3deg); } }
+@keyframes work { 25%,65% { transform:translateY(3px) rotate(4deg); } 45% { transform:rotate(-3deg); } }
+@keyframes attention { from { box-shadow:0 0 0 0 var(--yellow); } 75%,to { box-shadow:0 0 0 8px transparent; } }
+@keyframes speak { 25%,70% { transform:scale(1.04,.97); } 50% { transform:scale(.99,1.04); } }
+@keyframes celebrate { 40% { transform:translateY(-9px) rotate(7deg); } 75% { transform:translateY(2px); } }
+@keyframes pause { 50% { transform:rotate(-10deg); } }
+@keyframes shake { 25%,75% { transform:translateX(-4px); } 50% { transform:translateX(4px); } }
+@keyframes disconnect { from { filter:none; opacity:1; } }
 #browser-card { min-height: 150px; }
 #browser-viewport { position: relative; min-height: 110px; background: #010409;
   border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
@@ -370,7 +398,8 @@ kbd { font-family: var(--mono); background: var(--bg3); border: 1px solid var(--
 @media (max-width:820px) {
   #ws-layout, #ws-diff-layout, #agent-layout { flex-direction:column; }
   #file-tree, #diff-file-list { width:100%; min-width:0; max-height:40%; }
-  #agent-layout { height:auto; }
+  #panel-agent.active { height:auto; }
+  #agent-layout { flex:none; }
   #chat-col { flex:none; height:68vh; }
   #activity-col { min-width:0; }
   #activity-feed { max-height:240px; }
@@ -487,8 +516,21 @@ button.primary:hover { background:#1c67db; }
              title="Run the task as a separate background process that survives the server and this browser. Monitor it in the Sessions panel → Detached runs, or CLI: SHSCode --runs">
         <input type="checkbox" id="agent-detach"> detached
       </label>
-      <span class="muted" id="agent-run-state" style="margin-left:auto"></span>
+      <span class="muted" id="agent-run-state" role="status" style="margin-left:auto"></span>
     </div>
+    <div class="row" id="turn-settings" role="group" aria-label="Next turn only">
+      <label for="agent-provider" class="muted">Next turn only</label>
+      <select id="agent-provider" aria-label="Provider for next turn"><option value="">Active provider</option></select>
+      <input id="agent-model" aria-label="Model for next turn" placeholder="Use provider model" list="turn-models">
+      <datalist id="turn-models"></datalist>
+      <select id="agent-thinking" aria-label="Thinking for next turn">
+        <option value="">Inherit thinking</option><option value="default">Provider default</option>
+        <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+      </select>
+      <button class="sm" onclick="resetTurnSettings()">Reset turn</button>
+      <span class="muted" id="turn-status" role="status"></span>
+    </div>
+    <dialog id="message-actions" aria-label="Message actions"></dialog>
     <div id="agent-layout">
       <div id="chat-col">
         <div id="chat-msgs"></div>
@@ -522,6 +564,11 @@ button.primary:hover { background:#1c67db; }
         </div>
         <div class="card" id="browser-card">
           <h3>Live Browser <span class="muted" id="browser-state">idle</span></h3>
+          <div class="row">
+            <label class="muted"><input id="browser-live" type="checkbox" checked> Live preview</label>
+            <span class="muted" id="browser-stream"></span>
+          </div>
+          <div class="muted" id="browser-runtime" role="status"></div>
           <div id="browser-viewport">
             <div id="browser-empty">Browser screenshots and actions appear here when the agent uses the browser.</div>
             <img id="browser-image" alt="Live browser viewport" style="display:none">
@@ -576,9 +623,9 @@ button.primary:hover { background:#1c67db; }
         <select id="pipeline-mode" aria-label="Pipeline mode"><option value="plan">Plan</option><option value="build">Build · auto-approve</option></select>
         <button class="primary" id="pipeline-run" onclick="runPipeline()">Run pipeline</button>
         <button id="pipeline-stop" disabled>Stop pipeline</button>
-        <span class="muted">Separate run without Agent chat context, tool blocks or interactive approvals.</span>
+        <span class="muted">Plan asks before gated tools. Runs separately from Agent chat and its tool blocks.</span>
       </div>
-      <div id="pipeline-result"><div id="pipeline-status" role="status"></div><div id="pipeline-live"></div></div>
+      <div id="pipeline-result"><div id="pipeline-status" role="status"></div><div id="pipeline-approvals" aria-live="polite"></div><div id="pipeline-live"></div></div>
     </div>
     <div class="tag-note">
       <b>Team103 architecture (honest):</b> 1 PM + 1 Architect + up to 100 <b>lightweight
@@ -639,7 +686,7 @@ button.primary:hover { background:#1c67db; }
       <dialog id="file-actions" aria-label="Workspace actions"></dialog>
       <dialog id="versions" aria-labelledby="version-title">
         <h3 id="version-title"></h3>
-        <div class="muted">Keep up to 20 text versions per path in the local journal. Saving a snapshot enables history on subsequent editor saves.</div>
+        <div class="muted">Keep up to 20 text or binary versions per path (4 MiB each) in the local journal. Saving a snapshot enables history on subsequent editor saves. Restores use the full original bytes.</div>
         <select id="version-list" aria-label="Saved versions"></select>
         <pre id="version-content" tabindex="0" aria-label="Version preview"></pre>
         <div id="version-status" role="status"></div>
@@ -701,6 +748,7 @@ button.primary:hover { background:#1c67db; }
           <option value="pty">Persistent shell</option><option value="exec">One command</option>
         </select>
         <label for="term-cwd">Start in</label><input id="term-cwd" value="." spellcheck="false">
+        <label id="term-persist-label"><input type="checkbox" id="term-persist"> Reconnect for 2 min</label>
         <button class="sm" id="term-connect" onclick="toggleShell()">Start shell</button>
         <button class="sm" id="term-interrupt" disabled onclick="shellInput('\x03')">Interrupt</button>
         <button class="sm" onclick="$('term-out').replaceChildren()">Clear output</button>
@@ -820,6 +868,8 @@ button.primary:hover { background:#1c67db; }
   <div class="panel" id="panel-sessions">
     <div class="card section">
       <h3>Sessions</h3>
+      <input type="search" id="session-filter" aria-label="Search loaded sessions" placeholder="Search recent sessions">
+      <span id="session-count" class="muted" role="status"></span>
       <div id="sessions-list"></div>
     </div>
     <div class="card section">
@@ -1007,7 +1057,7 @@ button.primary:hover { background:#1c67db; }
         <li><b>Multi-agent · Team103</b> — run selected roles and inspect each result, or use the separate Team103 worker flow.</li>
         <li><b>Workspace</b> — browse projects, artifacts and visual tasks. In the Changes diff-viewer, green lines were added and red lines were removed. Edit UTF-8 text up to 200,000 bytes. Right-click a tree item or press Shift+F10 for path and terminal actions.</li>
         <li><b>Skills &amp; MCP</b> — review tool permissions, toggle configured MCP servers and manage automatic skill use.</li>
-        <li><b>Terminal</b> — Persistent shell keeps the same POSIX shell until closed or disconnected. Ctrl+C interrupts, Ctrl+D sends EOF. One command runs independently with a 60s limit. Neither is sandboxed.</li>
+        <li><b>Terminal</b> — Persistent shell uses a POSIX shell or Windows cmd with pywinpty. Enable Reconnect before starting to keep it running for up to two minutes after a disconnect. Reopen Terminal in this tab to resume with recent output. Close shell ends it immediately. Ctrl+C interrupts; Ctrl+D sends EOF on POSIX. One command runs independently with a 60s limit. Neither is sandboxed.</li>
         <li><b>Git</b> — stage or unstage files, review diffs, commit staged or all changes, branch, push and pull.</li>
         <li><b>GitHub</b> — the agent's GitHub identity, plus creating/listing pull requests and issues.</li>
         <li><b>QA</b> — run the same verification the agent uses (build, tests, lint) yourself.</li>
@@ -1267,6 +1317,31 @@ LOADERS.dashboard = async () => {
 let ws = null, wsSession = null, streamingMsg = null, runActive = false;
 let reconnectTimer, pendingText = '', sessionHistory = [], currentTurn = null;
 let toolCallCount = 0, currentStep = 0;
+const turnProfile = $('agent-provider'), turnModel = $('agent-model'), turnThinking = $('agent-thinking');
+function resetTurnSettings() {
+  turnProfile.value = turnModel.value = turnThinking.value = '';
+  turnProfile.onchange?.();
+}
+LOADERS.agent = async () => {
+  const data = await api('/providers');
+  if (!data.providers) { $('turn-status').textContent = data.error || 'Cannot load profiles'; return; }
+  const selected = turnProfile.value;
+  turnProfile.replaceChildren(new Option('Active · ' + (data.active_profile || data.active_model), ''));
+  const profiles = data.providers.filter(p => p.enabled);
+  for (const p of profiles) turnProfile.add(new Option(p.name, p.name));
+  if (selected && !profiles.some(p => p.name === selected)) {
+    turnProfile.add(new Option(selected + ' (unavailable)', selected));
+  }
+  turnProfile.value = selected;
+  turnProfile.onchange = () => {
+    const id = turnProfile.value;
+    const profile = profiles.find(p => p.name === (id || data.active_profile));
+    $('turn-status').textContent = id && !profile ? 'Choose an enabled profile or reset.' : '';
+    turnModel.placeholder = (id ? profile?.model : data.active_model) || 'Use provider model';
+    $('turn-models').replaceChildren(...(profile?.models || []).map(m => new Option(m, m)));
+  };
+  turnProfile.onchange();
+};
 const CHARACTER_STATES = {
   idle: ['Idle', 'Ready for a task'],
   thinking: ['Thinking', 'Planning the next step'],
@@ -1282,11 +1357,11 @@ function setCharacterState(state, detail) {
   const normalized = CHARACTER_STATES[state] ? state : 'idle';
   const labels = CHARACTER_STATES[normalized];
   const card = $('character-card');
+  if (card.classList.contains('character-' + normalized) && $('character-detail').textContent === (detail || labels[1])) return;
   card.className = 'card character-' + normalized;
   $('character-state').textContent = labels[0];
   $('character-detail').textContent = detail || labels[1];
-  $('character-avatar').classList.toggle('character-pulse',
-    ['thinking', 'tool-running', 'waiting-for-permission'].includes(normalized));
+  $('agent-run-state').textContent = ['idle','offline'].includes(normalized) ? '' : labels[0] + (detail ? ' · ' + detail : '');
 }
 function setBrowserState(state, provider, url) {
   $('browser-state').textContent = state || 'idle';
@@ -1325,21 +1400,29 @@ function socketUrl(path) {
   const key = API_KEY ? `?api_key=${encodeURIComponent(API_KEY)}` : '';
   return `${proto}//${location.host}/ws/${path}${key}`;
 }
+$('browser-live').onchange = () => {
+  const enabled = $('browser-live').checked;
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:'browser_frames', enabled}));
+  $('browser-stream').textContent = enabled ? '' : 'Paused';
+};
 function wsUrl(sessionId) {
   const url = new URL(socketUrl(`chat/${encodeURIComponent(sessionId)}`));
-  url.searchParams.set('frames', '1');
+  if ($('browser-live').checked) url.searchParams.set('frames', '1');
   return url.href;
 }
 function agentConnect(sessionId) {
   clearTimeout(reconnectTimer);
   if (ws) ws.close();
   if (sessionId !== wsSession) {
+    resetTurnSettings();
     clearContext();
     $('chat-msgs').replaceChildren(); $('activity-feed').replaceChildren();
     $('run-step').textContent = $('run-reason').textContent = $('run-tools').textContent = '—';
     $('browser-image').removeAttribute('src');
     $('browser-image').style.display = 'none';
     $('browser-empty').style.display = 'grid';
+    $('browser-runtime').textContent = '';
+    $('browser-stream').textContent = $('browser-live').checked ? '' : 'Paused';
     setBrowserState('idle', 'not started', '—');
   }
   setCharacterState('offline', 'Connecting to the agent…');
@@ -1370,8 +1453,11 @@ function setRunState(s) {
   $('run-status').textContent = s;
   $('agent-cancel-btn').disabled = !runActive || s !== 'running';
   $('agent-send-btn').disabled = runActive;
-  $('agent-mode').disabled = $('agent-detach').disabled = runActive;
-  document.querySelectorAll('.msg-actions button:not(.copy)').forEach(b => b.disabled = runActive);
+  $('agent-mode').disabled = $('agent-detach').disabled = $('agent-max-steps').disabled = runActive;
+  document.querySelectorAll('#turn-settings :is(select,input,button)').forEach(b => b.disabled = runActive);
+  document.querySelectorAll('.msg-actions button:not(.copy,.select-text)').forEach(b => b.disabled = runActive);
+  $('chat-msgs').setAttribute('aria-busy', String(runActive));
+  $('message-actions').close();
   if (!runActive) $('approvals').replaceChildren();
   $('chat-input').readOnly = !!pendingText;
   document.querySelectorAll('#context-bar button').forEach(b => b.disabled = !!pendingText);
@@ -1385,6 +1471,9 @@ function endRun(s) {
 function acceptDraft() {
   if (!pendingText) return;
   const message = addMsg('user', pendingText);
+  const settings = [turnProfile.value, turnModel.value, turnThinking.value].filter(Boolean);
+  if (settings.length) message.querySelector('.who').textContent += ' · ' + settings.join(' / ');
+  resetTurnSettings();
   clearContext();
   $('chat-input').value = '';
   pendingText = '';
@@ -1407,7 +1496,7 @@ function actionButton(parent, label, action) {
   parent.append(button);
   return button;
 }
-function requestPermission(f) {
+function requestPermission(f, socket = ws, target = $('approvals')) {
   const box = document.createElement('div');
   const question = f.kind === 'question';
   box.className = 'card';
@@ -1418,13 +1507,14 @@ function requestPermission(f) {
   const input = document.createElement('input');
   if (question) { input.placeholder = 'Your answer'; row.append(input); }
   function answer(value) {
-    ws.send(JSON.stringify({type:'permission_response', id:f.id, answer:value}));
+    if (socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({type:'permission_response', id:f.id, answer:value}));
     row.querySelectorAll('button').forEach(b => b.disabled = true);
   }
   actionButton(row, question ? 'Cancel' : 'Deny', () => answer(question ? null : 'deny'));
   actionButton(row, question ? 'Reply' : 'Allow once', () => answer(question ? input.value : 'allow'));
-  $('approvals').append(box);
-  setCharacterState('waiting-for-permission', question ? 'Answer the agent question' : 'Review tool arguments');
+  target.append(box);
+  if (socket === ws) setCharacterState('waiting-for-permission', question ? 'Answer the agent question' : 'Review tool arguments');
 }
 function handleEvent(f) {
   const ev = f.event || f.type;
@@ -1469,6 +1559,7 @@ function handleEvent(f) {
   }
   if (ev === 'browser_provider') {
     setBrowserState(f.fallback ? 'fallback' : 'ready', f.selected || f.provider, f.url);
+    $('browser-runtime').textContent = [f.transport, f.fallback && `${f.requested}: ${f.reason} · using ${f.selected}`].filter(Boolean).join(' · ');
     actLine(`◉ browser: ${esc(f.selected || f.provider || 'unknown')}${f.fallback ? ' (fallback)' : ''}`, '');
   }
   if (ev === 'browser_navigation') {
@@ -1486,8 +1577,15 @@ function handleEvent(f) {
   if (ev === 'browser_action') {
     setBrowserState(f.action || 'working', f.provider, f.url);
   }
-  if (ev === 'browser_end') setBrowserState('closed', f.provider);
+  if (ev === 'browser_end') {
+    setBrowserState('closed', f.provider);
+    $('browser-stream').textContent = '';
+  }
   if (ev === 'browser_frame' || ev === 'browser_screenshot') {
+    if (ev === 'browser_frame') {
+      if (!$('browser-live').checked) return;
+      $('browser-stream').textContent = f.stream === 'screencast' ? 'Screencast' : 'Snapshots';
+    }
     if (f.image) {
       $('browser-image').src = 'data:image/jpeg;base64,' + f.image;
       $('browser-image').style.display = 'block';
@@ -1562,7 +1660,20 @@ function savedActions(div, message) {
   actionButton(row, 'Delete', async () => {
     if (confirm('Delete this message from session history?') && await change({delete:true})) div.remove();
   });
-  row.querySelectorAll('button:not(.copy)').forEach(b => b.disabled = runActive);
+  row.querySelectorAll('button:not(.copy,.select-text)').forEach(b => b.disabled = runActive);
+}
+function messageActions(event, row) {
+  if (event.target.closest('textarea') || (event.type === 'contextmenu' && !getSelection().isCollapsed)) return;
+  event.preventDefault();
+  const dialog = $('message-actions');
+  dialog.replaceChildren();
+  for (const button of row.children) {
+    const item = actionButton(dialog, button.textContent, () => { dialog.close(); button.click(); });
+    item.disabled = button.disabled;
+    if (button.hasAttribute('aria-pressed')) item.setAttribute('aria-pressed', button.getAttribute('aria-pressed'));
+  }
+  actionButton(dialog, 'Close', () => dialog.close());
+  dialog.showModal();
 }
 function addMsg(role, text, saved) {
   const div = document.createElement('div');
@@ -1580,6 +1691,12 @@ function addMsg(role, text, saved) {
       setTimeout(() => copy.textContent = 'Copy', 1500);
     });
     copy.classList.add('copy');
+    div.tabIndex = 0;
+    div.oncontextmenu = event => messageActions(event, row);
+    div.onkeydown = event => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) messageActions(event, row);
+    };
+    actionButton(row, 'Select', () => getSelection().selectAllChildren(body)).classList.add('select-text');
     const prompt = role === 'user' ? div : currentTurn?.prompt || $('chat-msgs').lastElementChild;
     if (prompt?.classList.contains('user')) {
       const repeat = actionButton(row, role === 'user' ? 'Retry' : 'Regenerate', () => {
@@ -1703,7 +1820,9 @@ async function agentSend() {
   // v4.3.0: the user decides the step budget. A value in the Steps box is
   // sent with the prompt (highest priority); empty = use the configured
   // default (Settings panel / config file) — never a hidden hardcoded 30.
-  const payload = {type: 'prompt', prompt: text, mode: $('agent-mode').value, interactive: true};
+  const settings = {profile_id:turnProfile.value || undefined, model:turnModel.value.trim() || undefined,
+                    thinking_level:turnThinking.value || undefined};
+  const payload = {type: 'prompt', prompt: text, mode: $('agent-mode').value, interactive: true, ...settings};
   payload.blocked_tools = [...blockedTools];
   if (detached && (payload.mode === 'plan' || blockedTools.size)) {
     addMsg('system', 'Turn off detached mode to apply Plan approvals or blocked tools.');
@@ -1719,7 +1838,7 @@ async function agentSend() {
   // survives server/browser shutdowns; monitor in Sessions → Detached runs.
   if (detached) {
     const session = wsSession;
-    const r = await apiPost('/run', {prompt: text, max_steps: payload.max_steps, detach: true})
+    const r = await apiPost('/run', {prompt: text, max_steps: payload.max_steps, detach: true, ...settings})
       .catch(e => ({detail: e.message}));
     if (session !== wsSession) return;
     if (r.session_id) {
@@ -1859,7 +1978,7 @@ function runPipeline() {
   const socket = new WebSocket(socketUrl('multi-agent/run'));
   socket.onopen = () => {
     status.textContent = 'Running';
-    socket.send(JSON.stringify({goal, mode, roles}));
+    socket.send(JSON.stringify({goal, mode, roles, interactive:true}));
     stop.disabled = false;
   };
   stop.onclick = () => {
@@ -1868,6 +1987,7 @@ function runPipeline() {
     socket.send(JSON.stringify({type:'cancel'}));
   };
   function finish(message, verdict) {
+    $('pipeline-approvals').replaceChildren();
     socket.onclose = null;
     stop.disabled = true;
     controls.forEach(el => el.disabled = false);
@@ -1879,7 +1999,13 @@ function runPipeline() {
   }
   socket.onmessage = event => {
     const frame = JSON.parse(event.data);
-    if (frame.type === 'delta') {
+    if (frame.type === 'permission_request') {
+      requestPermission(frame, socket, $('pipeline-approvals'));
+      status.textContent = 'Waiting for your response';
+    } else if (frame.type === 'permission_closed') {
+      $('prompt-' + frame.id)?.remove();
+      if (!$('pipeline-approvals').childElementCount) status.textContent = 'Running';
+    } else if (frame.type === 'delta') {
       const stage = stages.get(frame.role_name);
       if (!stage.output) stage.detail.open = true;
       stage.output += frame.text;
@@ -2151,10 +2277,10 @@ function wsShowFileDiff(f) {
     c.textContent = f.binary ? 'Binary file — no text diff.' : '(no textual changes)';
   }
 }
-let draggedPath = null;
+let draggedEntry = null;
 function fileDropTarget(item, directory) {
   item.ondragover = event => {
-    if (!draggedPath) return;
+    if (!draggedEntry) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     item.classList.add('drop-target');
@@ -2162,28 +2288,27 @@ function fileDropTarget(item, directory) {
   item.ondragleave = () => item.classList.remove('drop-target');
   item.ondrop = event => {
     item.classList.remove('drop-target');
-    if (!draggedPath) return;
+    if (!draggedEntry) return;
     event.preventDefault();
-    moveFile(draggedPath, directory || projectPath);
+    moveFile(draggedEntry, directory || projectPath);
   };
 }
 fileDropTarget($('move-root'));
-async function moveFile(path, directory) {
+async function moveFile({path, dir:folder}, directory) {
   const status = $('move-status');
-  if (savingFile || dirtyFile()) { status.textContent = 'Save your edits before moving files.'; return; }
-  if (!confirm(`Move ${path} into ${directory}/? Version history stays at the old path.`)) return;
-  const movingOpenFile = openFile?.path === path;
+  if (savingFile || dirtyFile()) { status.textContent = 'Save your edits before moving files or folders.'; return; }
+  if (!confirm(`Move ${path}${folder ? ' and its contents' : ''} into ${directory}/? Version history stays at the old path.`)) return;
+  const movingOpenFile = openFile?.path === path || (folder && openFile?.path.startsWith(path + '/'));
   savingFile = editor.readOnly = true;
   fileRequest++;
   status.textContent = 'Moving…';
-  const data = await apiPost('/workspace/move', {path, directory}).catch(e => ({error:e.message}));
+  const data = await apiPost('/workspace/move', {path, directory, folder}).catch(e => ({error:e.message}));
   savingFile = editor.readOnly = false;
   if (!data.path) { status.textContent = providerError(data, 'Move failed'); return; }
   status.textContent = 'Moved to ' + data.path;
-  if (movingOpenFile) viewFile(data.path);
+  if (movingOpenFile) viewFile(data.path + openFile.path.slice(path.length));
   WS_DIFF.loaded = false;
-  wsUpdateChangesBadge();
-  await loadDir(projectPath, $('file-tree'));
+  await LOADERS.workspace();
   $('file-filter').focus();
 }
 function fileActions(entry, item) {
@@ -2192,11 +2317,11 @@ function fileActions(entry, item) {
   actionButton(dialog, entry.dir ? 'Toggle folder' : 'Open file', () => {
     dialog.close(); item.click();
   });
-  if (!entry.dir) actionButton(dialog, 'Move to folder', () => {
+  actionButton(dialog, 'Move to folder', () => {
     const directory = prompt('Existing folder relative to workspace root (use . for root)', projectPath);
     if (!directory) return;
     dialog.close();
-    moveFile(entry.path, directory);
+    moveFile(entry, directory);
   });
   const copy = actionButton(dialog, 'Copy relative path', async () => {
     try { await navigator.clipboard.writeText(entry.path); dialog.close(); }
@@ -2229,15 +2354,14 @@ async function loadDir(path, el, initial) {
     if (e.dir) {
       item.setAttribute('aria-expanded', 'false');
       fileDropTarget(item, e.path);
-    } else {
-      item.draggable = true;
-      item.ondragstart = event => {
-        draggedPath = e.path;
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('application/x-workspace-file', e.path);
-      };
-      item.ondragend = () => { draggedPath = null; };
     }
+    item.draggable = true;
+    item.ondragstart = event => {
+      draggedEntry = e;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-workspace-file', e.path);
+    };
+    item.ondragend = () => { draggedEntry = null; };
     item.innerHTML = `<span>${e.dir ? '▸' : '·'}</span>${esc(e.name)} <span class="muted" style="margin-left:auto">${e.dir ? '' : fmtSize(e.size)}</span>`;
     item.onclick = async (ev) => {
       ev.stopPropagation();
@@ -2295,10 +2419,13 @@ function showFile(file) {
   $('fv-size').textContent = file ? fmtSize(file.size) + (file.truncated ? ' (truncated)' : '') : '';
   $('file-save').hidden = true;
   $('file-reload').disabled = !file;
-  $('file-attach').disabled = $('file-versions').disabled = !file?.revision;
+  $('file-attach').disabled = !file?.revision;
+  $('file-versions').disabled = !file?.snapshot_revision;
   const mixed = file?.content.includes('\r') && /[\r\n]/.test(file.content.replace(/\r\n/g, ''));
   $('file-edit').disabled = !file?.revision || mixed;
-  $('edit-status').textContent = file && $('file-edit').disabled ? 'Read-only preview' : '';
+  $('edit-status').textContent = file && $('file-edit').disabled
+    ? file.size > 4 * 1024 * 1024 ? 'Read-only preview · over 4 MiB version limit' : 'Read-only preview'
+    : '';
   filterFiles();
 }
 async function viewFile(path) {
@@ -2355,7 +2482,7 @@ async function saveFile() {
 }
 async function fileVersions() {
   if (savingFile || dirtyFile()) { $('edit-status').textContent = 'Save edits before opening versions.'; return; }
-  const {path, revision} = openFile;
+  const {path, snapshot_revision:revision} = openFile;
   const dialog = $('versions'), list = $('version-list'), preview = $('version-content');
   const create = $('version-create'), restore = $('version-restore'), status = $('version-status');
   const url = '/workspace/versions?path=' + encodeURIComponent(path);
@@ -2370,6 +2497,7 @@ async function fileVersions() {
     if (!active() || list.value !== id) return;
     if (!data.revision) { status.textContent = providerError(data, 'Preview failed'); return; }
     preview.textContent = data.content;
+    status.textContent = data.binary ? 'Binary preview · first 64 bytes in hex' : data.truncated ? 'Truncated preview' : '';
     restore.disabled = data.revision === revision;
   }
   async function refresh() {
@@ -2399,10 +2527,10 @@ async function fileVersions() {
   restore.onclick = async () => {
     if (!confirm(`Replace ${path} with this version?`)) return;
     savingFile = create.disabled = restore.disabled = list.disabled = true;
-    const body = JSON.stringify({path, revision, content:preview.textContent});
-    const data = await api('/workspace/file', {method:'PUT', body}).catch(e => ({error:e.message}));
+    const data = await apiPost('/workspace/versions/restore', {path, revision, version:Number(list.value)})
+      .catch(e => ({error:e.message}));
     savingFile = list.disabled = false;
-    if (!data.revision) { status.textContent = providerError(data, 'Restore failed'); return; }
+    if (!data.snapshot_revision) { status.textContent = providerError(data, 'Restore failed'); return; }
     dialog.close();
     showFile(data);
     $('edit-status').textContent = 'Version restored';
@@ -2425,15 +2553,32 @@ function fmtSize(n) { return n > 1048576 ? (n/1048576).toFixed(1)+'M' : n > 1024
 /* ═════════════════════════ TERMINAL ═════════════════════════ */
 const termHistory = [];
 let termIndex = 0, termDraft = '';
-let shell = null;
+const shellKey = 'shs-terminal';
+let shell = null, shellResume = null, shellCursor = 0, shellRetry;
+try { shellResume = JSON.parse(sessionStorage.getItem(shellKey)); } catch {}
+if (shellResume) {
+  $('term-persist').checked = true;
+  $('term-cwd').value = shellResume.cwd;
+}
+function rememberShell(resume) {
+  shellResume = resume;
+  if (!resume) shellCursor = 0;
+  try {
+    if (resume) sessionStorage.setItem(shellKey, JSON.stringify(resume));
+    else sessionStorage.removeItem(shellKey);
+  } catch {}
+}
+LOADERS.terminal = () => {
+  if (!shell && shellResume) toggleShell();
+};
 function termControls(status) {
   const persistent = $('term-mode').value === 'pty';
   $('term-state').textContent = status;
-  $('term-mode').disabled = $('term-cwd').disabled = !!shell;
-  $('term-connect').hidden = $('term-interrupt').hidden = !persistent;
-  $('term-connect').textContent = shell ? 'Close shell' : 'Start shell';
-  $('term-interrupt').disabled = !shell || shell.readyState !== WebSocket.OPEN;
-  $('term-run').disabled = !!shell && $('term-interrupt').disabled;
+  $('term-mode').disabled = $('term-cwd').disabled = $('term-persist').disabled = !!shell || !!shellResume;
+  $('term-connect').hidden = $('term-interrupt').hidden = $('term-persist-label').hidden = !persistent;
+  $('term-connect').textContent = shell ? 'Close shell' : shellResume ? 'Reconnect' : 'Start shell';
+  $('term-interrupt').disabled = !shell?.ready;
+  $('term-run').disabled = (!!shell || !!shellResume) && !shell?.ready;
 }
 function shellSize() {
   const box = $('term-out');
@@ -2441,47 +2586,66 @@ function shellSize() {
           rows:Math.max(2, Math.floor((box.clientHeight - 28) / 18.75))};
 }
 new ResizeObserver(() => {
-  if (shell?.readyState === WebSocket.OPEN && $('term-out').clientWidth)
+  if (shell?.ready && shell.readyState === WebSocket.OPEN && $('term-out').clientWidth)
     shell.send(JSON.stringify({type:'resize', ...shellSize()}));
 }).observe($('term-out'));
 function shellInput(data) {
-  if (shell?.readyState === WebSocket.OPEN) shell.send(JSON.stringify({type:'input', data}));
+  if (shell?.ready && shell.readyState === WebSocket.OPEN) shell.send(JSON.stringify({type:'input', data}));
 }
-function toggleShell(firstLine) {
+function toggleShell(firstLine, attempt = 0) {
+  clearTimeout(shellRetry);
   if (shell) {
+    if (shell.readyState === WebSocket.OPEN) shell.send(JSON.stringify({type:'close'}));
     shell.close();
     shell = null;
+    rememberShell(null);
     termControls('Closed');
     return;
   }
   const socket = shell = new WebSocket(socketUrl('terminal/pty'));
-  const out = $('term-out');
-  termControls('Connecting…');
-  socket.onopen = () => socket.send(JSON.stringify({cwd:$('term-cwd').value || '.', ...shellSize()}));
+  const out = $('term-out'), cwd = $('term-cwd').value || '.';
+  termControls(shellResume ? 'Reconnecting…' : 'Connecting…');
+  socket.onopen = () => socket.send(JSON.stringify({
+    ...shellSize(), ...(shellResume ? {resume:shellResume.token, after:shellCursor} : {cwd, persist:$('term-persist').checked})
+  }));
   socket.onmessage = event => {
     if (socket !== shell) return;
     const frame = JSON.parse(event.data);
     if (frame.type === 'ready') {
+      socket.ready = true;
+      attempt = 0;
+      if (out.hasChildNodes() && !shellResume) out.append('\n');
+      if (frame.resume) rememberShell({token:frame.resume, cwd});
       termControls('Connected');
-      if (out.hasChildNodes()) out.append('\n');
       if (firstLine) shellInput(firstLine);
-      $('term-input').focus();
+      if ($('panel-terminal').classList.contains('active')) $('term-input').focus();
     } else if (frame.type === 'output') {
+      if (frame.truncated) out.append('\n[Earlier output truncated]\n');
       out.append(frame.data.replaceAll('\r', ''));
+      shellCursor = frame.seq || 0;
       if (out.textContent.length > 262144) out.textContent = out.textContent.slice(-196608);
       out.scrollTop = out.scrollHeight;
-    } else {
+    } else if (frame.type !== 'busy' || attempt >= 3) {
       shell = null;
+      rememberShell(null);
       termControls(frame.type === 'exit' ? `Shell exit ${frame.returncode}` : frame.message);
     }
   };
   socket.onclose = () => {
     if (socket !== shell) return;
     shell = null;
-    termControls('Disconnected. Check local access or API key.');
+    if (shellResume && attempt < 3) {
+      termControls('Reconnecting…');
+      shellRetry = setTimeout(() => toggleShell(null, attempt + 1), 500 * 2 ** attempt);
+    } else termControls('Disconnected. Check local access or API key.');
   };
 }
 function openTerminal(path = $('ws-project').value) {
+  if (shellResume && !shell && path !== $('term-cwd').value) {
+    openPanel('terminal', 'term-input');
+    termControls('Reconnect and close the previous shell before changing directory.');
+    return;
+  }
   if (shell && path !== $('term-cwd').value) {
     if (!confirm('Close the running shell to change starting directory?')) return;
     toggleShell();
@@ -2666,16 +2830,24 @@ async function qaRun() {
 
 /* ═════════════════════════ SESSIONS ═════════════════════════ */
 LOADERS.sessions = async () => {
+  const list = $('sessions-list'), filter = $('session-filter');
+  $('session-count').textContent = 'Loading…';
   const d = await api('/sessions?limit=30');
-  if (!d.sessions?.length) { $('sessions-list').innerHTML = '<div class="empty">No sessions yet.</div>'; }
-  else {
-  $('sessions-list').innerHTML = '<table><tr><th>ID</th><th>Goal</th><th>State</th><th>Steps</th><th>Started</th></tr>' +
-    d.sessions.map(s => `<tr class="clickable" onclick="sessionDetail('${s.id}')">
-      <td>${esc((s.id||'').slice(0,12))}</td>
-      <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((s.goal||'').slice(0,60))}</td>
-      <td>${statusBadge(s.state)}</td><td>${s.step_count ?? 0}</td>
-      <td class="muted">${s.started_at ? new Date(s.started_at*1000).toLocaleString() : '—'}</td></tr>`).join('') + '</table>';
-  }
+  const sessions = d.sessions || [];
+  filter.oninput = () => {
+    const term = filter.value.toLowerCase().trim();
+    const matches = sessions.filter(s => [s.id, s.goal, s.state].some(v => v?.toLowerCase().includes(term)));
+    $('session-count').textContent = d.error || `${matches.length} of ${sessions.length} sessions`;
+    if (!matches.length) { list.textContent = d.error ? '' : term ? 'No matching sessions.' : 'No sessions yet.'; return; }
+    list.innerHTML = '<table><tr><th>ID</th><th>Goal</th><th>State</th><th>Steps</th><th>Started</th></tr>' +
+      matches.map(s => `<tr class="clickable">
+        <td><button class="sm" title="${esc(s.id)}">${esc(s.id.slice(0,12))}</button></td>
+        <td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((s.goal||'').slice(0,60))}</td>
+        <td>${statusBadge(s.state)}</td><td>${esc(s.step_count ?? 0)}</td>
+        <td class="muted">${s.started_at ? new Date(s.started_at*1000).toLocaleString() : '—'}</td></tr>`).join('') + '</table>';
+    list.querySelectorAll('tr.clickable').forEach((row, i) => row.onclick = () => sessionDetail(matches[i].id));
+  };
+  filter.oninput();
   // v4.3.0: detached-run registry + liveness
   try {
     const rd = await api('/runs?limit=25');

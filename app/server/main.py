@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from app.git_providers.github_provider import GitHubProvider
 
 from pathlib import Path
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager, contextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -77,6 +77,7 @@ async def _lifespan(application: FastAPI):
     except Exception as e:
         logger.warning(f"[Server] Agent git-identity setup failed: {e}")
     logger.info("SHS Code Agent Server started.")
+    application.state.terminals = {}
     application.state.background_tasks = set()
     application.state.session_tasks = {}   # session_id -> asyncio.Task
     try:
@@ -89,6 +90,8 @@ async def _lifespan(application: FastAPI):
     except Exception as e:
         logger.warning(f"[Server] Stale-session recovery failed: {e}")
     yield
+    from app.server.terminal import shutdown_terminals
+    await shutdown_terminals(application.state.terminals)
     from app.server.messaging_routes import shutdown_messaging
     await shutdown_messaging()
     # Cleanup: cancel any still-running background agent tasks AND close
@@ -283,15 +286,20 @@ class StreamingSHSCode:
 
     async def _stream_browser(self) -> None:
         while True:
-            if manager.frame_viewers(self.session_id):
-                frame = await self._browser.live_frame()
-                if frame:
-                    # Await transport backpressure; never enqueue images on the activity bus.
-                    await manager.send(self.session_id, {
-                        'type': 'browser_frame', 'event': 'browser_frame',
-                        'session_id': self.session_id, 'ts': time.time(), **frame,
-                    })
-            await asyncio.sleep(0.5)
+            viewers = manager.frame_viewers(self.session_id)
+            if not viewers:
+                await asyncio.sleep(0.25)
+                continue
+            async with aclosing(self._browser.live_frames()) as frames:
+                async for frame in frames:
+                    # Restart capture for new viewers even if the page is static.
+                    if viewers != manager.frame_viewers(self.session_id):
+                        break
+                    if frame:
+                        await manager.send(self.session_id, {
+                            'type': 'browser_frame', 'event': 'browser_frame',
+                            'session_id': self.session_id, 'ts': time.time(), **frame,
+                        })
 
     def _activity_bridge(self, kind: str, data: dict) -> None:
         if kind not in self._FORWARDED:
@@ -423,6 +431,26 @@ class RunRequest(BaseModel):
     # v4.3.0: run the task as a DETACHED OS process instead of an in-server
     # asyncio task — survives server restarts and shell/session death.
     detach: bool = False
+    profile_id: str | None = None
+    model: str | None = None
+    thinking_level: str | None = None
+
+    @contextmanager
+    def turn_settings(self):
+        if self.profile_id is None and self.model is None and self.thinking_level is None:
+            yield
+            return
+        from app.config import Config
+        if self.profile_id is not None and not self.profile_id.strip():
+            raise HTTPException(400, 'Choose a saved provider profile.')
+        if self.model and '\x00' in self.model:
+            raise HTTPException(400, 'Invalid model name.')
+        try:
+            with Config.get().for_task(profile_id=self.profile_id, model=self.model,
+                                       thinking_level=self.thinking_level):
+                yield
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
 
 class RunResponse(BaseModel):
@@ -477,31 +505,34 @@ async def _resolve_run(req: RunRequest, *, create_named=False):
 
 @app.post("/run", response_model=RunResponse, dependencies=[Depends(require_api_key)])
 async def run_agent(req: RunRequest):
-    session_id, mode = await _resolve_run(req)
+    with req.turn_settings():
+        session_id, mode = await _resolve_run(req)
+        if not req.detach:
+            _start_turn(req, session_id, mode)
+            return RunResponse(session_id=session_id, status='running')
     # v4.3.0 (lifecycle): a DETACHED run is a double-forked OS process — it
     # survives this server's restart/death, keeps checkpointing to the
     # sessions DB, and is resumable. In-server asyncio tasks (below) die
     # with the process; long autonomous work belongs on the detached path.
-    if req.detach:
-        from app.daemon import start_detached_run, new_run_id
-        run_id = new_run_id()
-        daemon_argv = ["-m", "app", "--session", session_id]
-        if req.max_steps is not None:
-            daemon_argv += ["--max-steps", str(req.max_steps)]
-        daemon_argv += ['--', req.prompt]
-        try:
-            info = start_detached_run(
-                daemon_argv, run_id=run_id, session_id=session_id, mode=mode.value,
-                prompt=req.prompt, detached_by="server", cwd=os.getcwd())
-        except OSError as exc:
-            if not req.session_id:
-                await db.close_session(session_id, state='error', error=str(exc))
-            raise HTTPException(500, str(exc)) from exc
-        return RunResponse(session_id=session_id, status="detached",
-                           run_id=run_id, log_path=info.get("log_path"))
-
-    _start_turn(req, session_id, mode)
-    return RunResponse(session_id=session_id, status='running')
+    from app.daemon import start_detached_run, new_run_id
+    run_id = new_run_id()
+    daemon_argv = ["-m", "app", "--session", session_id]
+    if req.max_steps is not None:
+        daemon_argv += ["--max-steps", str(req.max_steps)]
+    for flag, value in [('provider', req.profile_id), ('model', req.model), ('thinking', req.thinking_level)]:
+        if value is not None:
+            daemon_argv.append(f'--{flag}={value}')
+    daemon_argv += ['--', req.prompt]
+    try:
+        info = start_detached_run(
+            daemon_argv, run_id=run_id, session_id=session_id, mode=mode.value,
+            prompt=req.prompt, detached_by="server", cwd=os.getcwd())
+    except OSError as exc:
+        if not req.session_id:
+            await db.close_session(session_id, state='error', error=str(exc))
+        raise HTTPException(500, str(exc)) from exc
+    return RunResponse(session_id=session_id, status="detached",
+                       run_id=run_id, log_path=info.get("log_path"))
 
 
 def _start_turn(req: RunRequest, session_id: str, mode: AgentMode, *, agent=None,
@@ -562,8 +593,10 @@ def _start_turn(req: RunRequest, session_id: str, mode: AgentMode, *, agent=None
 async def run_agent_sync(req: RunRequest):
     if req.detach:
         raise HTTPException(400, 'Use /run for detached runs.')
-    session_id, mode = await _resolve_run(req)
-    return await _start_turn(req, session_id, mode)
+    with req.turn_settings():
+        session_id, mode = await _resolve_run(req)
+        turn = _start_turn(req, session_id, mode)
+    return await turn
 
 
 @app.get("/sessions", dependencies=[Depends(require_api_key)])
@@ -766,6 +799,7 @@ async def workspace_files(path: str = "."):
 
 
 _EDITOR_BYTES = 200_000
+_VERSION_BYTES = 4 * 1024 * 1024
 
 
 def _literal_workspace_file(path: str) -> Path:
@@ -775,25 +809,46 @@ def _literal_workspace_file(path: str) -> Path:
     return target
 
 
-def _file_snapshot(path: str, target: Path, limit: int) -> dict:
+def _read_artifact(target: Path, limit: int) -> tuple[bytes, int]:
     if not target.is_file():
         raise HTTPException(404, 'not a file')
-    with target.open('rb') as f:
-        size = os.fstat(f.fileno()).st_size
-        raw = f.read(limit + 1)
+    try:
+        with target.open('rb') as f:
+            size = os.fstat(f.fileno()).st_size
+            if size > _VERSION_BYTES:
+                limit = min(limit, _EDITOR_BYTES)
+            raw = f.read(min(size, limit) + 1)
+        return raw, size
+    except OSError as exc:
+        raise HTTPException(500, 'Cannot read file.') from exc
+
+
+def _preview_text(raw: bytes, limit: int) -> str | None:
+    import codecs
+    if b'\0' in raw:
+        return None
+    try:
+        return codecs.utf_8_decode(raw[:limit], 'strict', len(raw) <= limit)[0]
+    except UnicodeDecodeError:
+        return None
+
+
+def _file_preview(path: str, raw: bytes, size: int, limit: int = _EDITOR_BYTES) -> dict:
     truncated = size > limit or len(raw) > limit
-    content = raw[:limit].decode('utf-8', errors='replace')
-    text = '\0' not in content and content.encode('utf-8') == raw[:limit]
-    revision = hashlib.sha256(raw).hexdigest() if text and not truncated else None
-    return dict(path=path, size=size, truncated=truncated, content=content, revision=revision)
+    content = _preview_text(raw, limit)
+    binary = content is None
+    if binary:
+        content = f'Binary file · {size} bytes\n{raw[:min(64, limit)].hex(" ")}'
+    digest = hashlib.sha256(raw).hexdigest() if len(raw) == size <= _VERSION_BYTES else None
+    return dict(path=path, size=size, truncated=truncated, content=content, binary=binary,
+                revision=None if binary or truncated else digest, snapshot_revision=digest)
 
 
 @app.get("/workspace/file", dependencies=[Depends(require_api_key)])
 async def workspace_file(path: str, max_bytes: int = _EDITOR_BYTES):
-    try:
-        return _file_snapshot(path, _workspace_path(path), max(1, min(max_bytes, _EDITOR_BYTES)))
-    except OSError as exc:
-        raise HTTPException(500, 'Cannot read file.') from exc
+    limit = max(1, min(max_bytes, _EDITOR_BYTES))
+    raw, size = _read_artifact(_workspace_path(path), _VERSION_BYTES if limit == _EDITOR_BYTES else limit)
+    return _file_preview(path, raw, size, limit)
 
 
 class WorkspaceEdit(BaseModel):
@@ -812,27 +867,69 @@ async def require_workspace_write(request: Request, _: None = Depends(require_ap
 class WorkspaceMove(BaseModel):
     path: str
     directory: str
+    folder: StrictBool = False
+
+
+def _move_folder(source: Path, target: Path):
+    import sys
+    if target.is_relative_to(source):
+        raise HTTPException(400, 'Cannot move a folder into itself or its descendants.')
+    pending = [source]
+    count = 0
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                count += 1
+                if count > 10_000:
+                    raise HTTPException(400, 'Folder move limited to 10,000 entries.')
+                if entry.name.startswith('.') and entry.name != '.env.example':
+                    raise HTTPException(400, 'Cannot move a folder containing hidden items.')
+                if os.name == 'nt' and entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise HTTPException(400, 'Cannot move a folder containing Windows reparse points.')
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
+                elif not entry.is_file(follow_symlinks=False):
+                    raise HTTPException(400, 'Cannot move a folder containing links or special files.')
+
+    # Plain POSIX rename can silently replace an empty folder created by another process.
+    if os.name == 'nt':
+        os.rename(source, target)
+        return
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(target)
+    if sys.platform.startswith('linux') and hasattr(libc, 'renameat2'):
+        result = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    elif sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
+        result = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+    else:
+        raise HTTPException(400, 'Exclusive folder moves are not supported on this platform.')
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
 
 
 @app.post('/workspace/move', dependencies=[Depends(require_workspace_write)])
 async def move_workspace_file(req: WorkspaceMove):
     source = _literal_workspace_file(req.path)
     folder = _literal_workspace_file(req.directory)
-    if not source.is_file() or not folder.is_dir():
-        raise HTTPException(400, 'Choose a file and an existing destination folder.')
+    if not folder.is_dir() or not (source.is_dir() if req.folder else source.is_file()):
+        raise HTTPException(400, 'Choose an existing source and destination folder.')
     target = folder / source.name
     try:
-        # Unlike rename on POSIX, link never overwrites an existing destination.
-        os.link(source, target, follow_symlinks=False)
-        try:
-            source.unlink()
-        except OSError:
-            target.unlink()
-            raise
+        if req.folder:
+            _move_folder(source, target)
+        else:
+            os.link(source, target, follow_symlinks=False)
+            try:
+                source.unlink()
+            except OSError:
+                target.unlink()
+                raise
     except FileExistsError as exc:
-        raise HTTPException(409, 'File already exists in that folder.') from exc
+        raise HTTPException(409, 'An item already exists in that folder.') from exc
     except OSError as exc:
-        raise HTTPException(400, 'Cannot move file. Check permissions and filesystem support.') from exc
+        raise HTTPException(400, 'Cannot move item. Check permissions and filesystem support.') from exc
     return {'path': target.relative_to(Path.cwd()).as_posix()}
 
 
@@ -841,11 +938,25 @@ class ArtifactSnapshot(BaseModel):
     revision: str
 
 
-def _save_version(target: Path, current: dict, *, tracked_only: bool = False):
+class ArtifactRestore(ArtifactSnapshot):
+    version: StrictInt
+
+
+def _checked_content(target: Path, revision: str, *, editor: bool = False) -> bytes:
+    raw, size = _read_artifact(target, _EDITOR_BYTES if editor else _VERSION_BYTES)
+    if size > _VERSION_BYTES:
+        raise HTTPException(413, 'Versions are limited to 4 MiB per file.')
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != revision:
+        raise HTTPException(409, 'File changed. Reload before continuing.')
+    if editor and (size > _EDITOR_BYTES or _preview_text(raw, _EDITOR_BYTES) is None):
+        raise HTTPException(409, 'Cannot edit a binary or truncated preview.')
+    return raw
+
+
+def _save_version(target: Path, revision: str, raw: bytes, *, tracked_only: bool = False):
     from app.state import Journal
     try:
-        Journal.get().snapshot_artifact(target, current['revision'], current['content'].encode(),
-                                        tracked_only=tracked_only)
+        Journal.get().snapshot_artifact(target, revision, raw, tracked_only=tracked_only)
     except sqlite3.Error as exc:
         raise HTTPException(500, 'Could not store artifact version.') from exc
 
@@ -853,11 +964,20 @@ def _save_version(target: Path, current: dict, *, tracked_only: bool = False):
 @app.post('/workspace/versions', dependencies=[Depends(require_workspace_write)])
 async def snapshot_workspace_file(req: ArtifactSnapshot):
     target = _literal_workspace_file(req.path)
-    current = _file_snapshot(req.path, target, _EDITOR_BYTES)
-    if current['revision'] != req.revision:
-        raise HTTPException(409, 'File changed or is read-only. Reload before taking a snapshot.')
-    _save_version(target, current)
+    _save_version(target, req.revision, _checked_content(target, req.revision))
     return {'revision': req.revision}
+
+
+async def _stored_content(target: Path, version: int) -> bytes:
+    from app.state import Journal
+    rows = await Journal.get().query_sql(
+        'SELECT revision,content FROM artifact_versions WHERE path=? AND id=?', (str(target), version))
+    if not rows:
+        raise HTTPException(404, 'Version not found for this file.')
+    raw = rows[0]['content']
+    if len(raw) > _VERSION_BYTES or hashlib.sha256(raw).hexdigest() != rows[0]['revision']:
+        raise HTTPException(409, 'Stored version failed validation.')
+    return raw
 
 
 @app.get('/workspace/versions', dependencies=[Depends(require_api_key)])
@@ -870,11 +990,39 @@ async def workspace_versions(path: str, version: int | None = None):
             'SELECT id,created_at,revision,length(content) AS size FROM artifact_versions '
             'WHERE path=? ORDER BY id DESC LIMIT 20', (str(target),))
         return {'versions': versions}
-    rows = await journal.query_sql(
-        'SELECT revision,content FROM artifact_versions WHERE path=? AND id=?', (str(target), version))
-    if not rows:
-        raise HTTPException(404, 'Version not found for this file.')
-    return {'revision': rows[0]['revision'], 'content': rows[0]['content'].decode()}
+    raw = await _stored_content(target, version)
+    preview = _file_preview(path, raw, len(raw))
+    preview['revision'] = preview['snapshot_revision']
+    return preview
+
+
+def _replace_artifact(target: Path, revision: str, data: bytes, *, editor: bool = False):
+    mode = target.stat().st_mode
+    if not mode & 0o222 or not os.access(target, os.W_OK):
+        raise HTTPException(403, 'File is read-only.')
+    f = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    temp = Path(f.name)
+    try:
+        with f:
+            f.write(data)
+        temp.chmod(stat.S_IMODE(mode) & 0o777)
+        current = _checked_content(target, revision, editor=editor)
+        outputs = {'artifacts', 'reports', 'outputs', 'workspace'}
+        tracked_only = editor and outputs.isdisjoint(target.relative_to(Path.cwd()).parts[:-1])
+        _save_version(target, revision, current, tracked_only=tracked_only)
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+@app.post('/workspace/versions/restore', dependencies=[Depends(require_workspace_write)])
+async def restore_workspace_version(req: ArtifactRestore):
+    raw = await _stored_content(_literal_workspace_file(req.path), req.version)
+    try:
+        _replace_artifact(_literal_workspace_file(req.path), req.revision, raw)
+    except OSError as exc:
+        raise HTTPException(400, 'Cannot restore version. Check the file and permissions.') from exc
+    return _file_preview(req.path, raw, len(raw))
 
 
 @app.put('/workspace/file', dependencies=[Depends(require_workspace_write)])
@@ -888,25 +1036,8 @@ async def save_workspace_file(req: WorkspaceEdit):
             with target.open('xb') as f:
                 f.write(data)
         else:
-            current = _file_snapshot(req.path, target, _EDITOR_BYTES)
-            if current['revision'] != req.revision:
-                raise HTTPException(409, 'File changed or is read-only. Copy your edits before reloading.')
-            mode = target.stat().st_mode
-            if not mode & 0o222 or not os.access(target, os.W_OK):
-                raise HTTPException(403, 'File is read-only.')
-            f = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
-            temp = Path(f.name)
-            try:
-                with f:
-                    f.write(data)
-                temp.chmod(stat.S_IMODE(mode) & 0o777)
-                outputs = {'artifacts', 'reports', 'outputs', 'workspace'}
-                _save_version(target, current, tracked_only=outputs.isdisjoint(Path(req.path).parts[:-1]))
-                temp.replace(target)
-            finally:
-                temp.unlink(missing_ok=True)
-        return dict(path=req.path, content=req.content, size=len(data), truncated=False,
-                    revision=hashlib.sha256(data).hexdigest())
+            _replace_artifact(target, req.revision, data, editor=True)
+        return _file_preview(req.path, data, len(data))
     except FileExistsError as exc:
         raise HTTPException(409, 'File already exists.') from exc
     except OSError as exc:
@@ -1765,6 +1896,9 @@ async def _read_turns(websocket: WebSocket, session_id: str, prompts):
             msg = json.loads(frame.get('text') or '')
             if not isinstance(msg, dict):
                 raise ValueError('Expected a JSON object.')
+            if msg.get('type') == 'browser_frames':
+                websocket.state.live_frames = (msg.get('enabled') is True and _trusted_gui_peer(websocket))
+                continue
             if msg.get('type') == 'permission_response':
                 prompts.resolve(msg)
                 continue
@@ -1780,16 +1914,20 @@ async def _read_turns(websocket: WebSocket, session_id: str, prompts):
             if limit is not None and (type(limit) is not int or limit < 1):
                 raise ValueError('max_steps must be an integer >= 1')
             req = RunRequest(prompt=_socket_prompt(msg), mode=msg.get('mode', 'build'),
-                             session_id=session_id, max_steps=limit)
-            sid, mode = await _resolve_run(req, create_named=True)
+                             session_id=session_id, max_steps=limit, profile_id=msg.get('profile_id'),
+                             model=msg.get('model'), thinking_level=msg.get('thinking_level'))
+            interactive = msg.get('interactive') is True
+            # create_task inherits the scoped config; the socket must not keep it for later turns.
+            with req.turn_settings():
+                sid, mode = await _resolve_run(req, create_named=True)
+                turn = _start_turn(req, sid, mode, interactive=prompts.ask if interactive else None,
+                                   blocked_tools=frozenset(blocked))
         except (ValueError, HTTPException) as exc:
             detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
             await websocket.send_json({'type': 'error', 'message': detail[:300]})
             continue
-        if msg.get('interactive') is True:
-            _start_turn(req, sid, mode, interactive=prompts.ask, blocked_tools=frozenset(blocked))
-        else:
-            await _start_turn(req, sid, mode, blocked_tools=frozenset(blocked))
+        if not interactive:
+            await turn
 
 
 @app.websocket("/ws/{session_id}")
@@ -1818,6 +1956,7 @@ class MultiAgentRequest(BaseModel):
     goal: str
     mode: str = "build"
     roles: Optional[list[str]] = None
+    interactive: StrictBool = False
 
 
 @app.post("/multi-agent", dependencies=[Depends(require_api_key)])
@@ -1905,11 +2044,27 @@ async def pipeline_socket(ws: WebSocket):
             await ws.close()
             return
 
-        stream = asyncio.create_task(_stream_pipeline(ws, req))
-        control = asyncio.create_task(ws.receive_json())
+        from app.server.approvals import SocketPrompts
+        prompts = SocketPrompts(ws)
+
+        async def read_control():
+            while True:
+                frame = await ws.receive_json()
+                if not req.interactive or not isinstance(frame, dict) or frame.get('type') != 'permission_response':
+                    return frame
+                prompts.resolve(frame)
+
+        async def run_stream():
+            if req.interactive:
+                prompt_client.set(prompts.ask)
+            await _stream_pipeline(ws, req)
+
+        stream = asyncio.create_task(run_stream())
+        control = asyncio.create_task(read_control())
         try:
             done, _ = await asyncio.wait((stream, control), return_when=asyncio.FIRST_COMPLETED)
         finally:
+            prompts.close()
             stream.cancel()
             control.cancel()
             await asyncio.gather(stream, control, return_exceptions=True)

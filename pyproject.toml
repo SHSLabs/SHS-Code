@@ -47,7 +47,8 @@ search = ["duckduckgo-search>=6.2"]
 
 # Server extras now core (see dependencies) — extra kept for heavyweight
 # serving additions
-server = ["uvicorn[standard]>=0.30"]
+server = ["uvicorn[standard]>=0.30", "shscode[windows-pty]"]
+windows-pty = ["pywinpty>=2.0.14; sys_platform == 'win32'"]
 
 # CLI
 cli = ["rich>=13.0", "prompt_toolkit>=3.0"]
@@ -74,7 +75,7 @@ gmail = ["google-api-python-client>=2.100", "google-auth-httplib2>=0.1"]
 matrix = ["matrix-nio>=0.22"]
 
 # Native desktop GUI packaging
-desktop = ["pyinstaller>=6.10,<7", "playwright>=1.44"]
+desktop = ["pyinstaller>=6.10,<7", "playwright>=1.44", "shscode[windows-pty]"]
 
 # Companion apps
 companion = ["pystray>=0.19", "rumps>=0.2"]

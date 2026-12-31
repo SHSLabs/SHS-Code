@@ -1,12 +1,34 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
+import shutil
+from contextlib import suppress
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from app.schema import ToolResult
 from app.tool.base import BaseTool
+
+
+def _obscura_on_path() -> str | None:
+    for directory in os.get_exec_path():
+        if not os.path.isabs(directory) or Path(directory).resolve().is_relative_to(Path.cwd()):
+            continue
+        for name in ('obscura-browser', 'obscura'):
+            executable = shutil.which(os.path.join(directory, name))
+            if executable:
+                return executable
+    return None
+
+
+def _validate_endpoint(remote: str) -> None:
+    uri = urlsplit(remote)
+    if (not uri.hostname or uri.username is not None or uri.fragment or not (
+            uri.scheme == 'wss' or uri.scheme == 'ws' and uri.hostname in ('127.0.0.1', '::1', 'localhost'))):
+        raise ValueError('Use a secure browser WebSocket or a loopback tunnel.')
 
 
 class BrowserUseTool(BaseTool):
@@ -40,6 +62,7 @@ class BrowserUseTool(BaseTool):
         self._session_id = session_id or ""
         self._provider = ""
         self._provider_requested = ""
+        self._tabs: list[Any] = []
 
     def _settings(self) -> dict[str, Any]:
         try:
@@ -49,6 +72,7 @@ class BrowserUseTool(BaseTool):
                 "provider": browser.provider,
                 "fallback_provider": browser.fallback_provider,
                 "obscura_ws": browser.obscura_ws,
+                "obscura_cdp": browser.obscura_cdp,
                 "obscura_executable": browser.obscura_executable,
                 "headless": browser.headless,
             }
@@ -89,54 +113,109 @@ class BrowserUseTool(BaseTool):
         mobile_args = (['--no-zygote', '--disable-dev-shm-usage', '--disable-gpu']
                        if os.getenv('SHSCODE_MOBILE_PROVIDER') else [])
 
-        async def launch(provider: str) -> Any:
-            if provider == "obscura":
-                remote = (os.getenv("SHSCODE_OBSCURA_WS") or settings.get("obscura_ws") or "").strip()
-                executable = (os.getenv("SHSCODE_OBSCURA_EXECUTABLE") or
-                              settings.get("obscura_executable") or "").strip()
-                if remote:
-                    uri = urlsplit(remote)
-                    if not uri.hostname or uri.username or not (
-                            uri.scheme == 'wss' or
-                            uri.scheme == 'ws' and uri.hostname in ('127.0.0.1', '::1', 'localhost')):
-                        raise ValueError('Use a secure Obscura endpoint or a loopback tunnel.')
-                    return await chromium.connect(remote, timeout=60000)
-                if executable:
-                    return await chromium.launch(executable_path=executable,
-                                                 headless=bool(settings.get("headless", True)),
-                                                 args=mobile_args)
-                raise RuntimeError("Obscura is not configured")
-            if provider == "playwright":
-                remote = os.getenv('SHSCODE_PLAYWRIGHT_WS', '').strip()
-                if remote:
-                    uri = urlsplit(remote)
-                    if not uri.hostname or uri.username or not (
-                            uri.scheme == 'wss' or
-                            uri.scheme == 'ws' and uri.hostname in ('127.0.0.1', '::1', 'localhost')):
-                        raise ValueError('Use a secure Playwright endpoint or a loopback tunnel.')
-                    return await chromium.connect(remote, timeout=60000)
-                return await chromium.launch(headless=bool(settings.get("headless", True)),
-                                             args=mobile_args)
-            raise ValueError(f"Unsupported browser provider: {provider}")
+        async def launch(provider: str) -> str:
+            remote = os.getenv('SHSCODE_PLAYWRIGHT_WS', '').strip()
+            cdp = ''
+            executable = None
+            if provider == 'obscura':
+                remote = (os.getenv('SHSCODE_OBSCURA_WS') or settings.get('obscura_ws') or '').strip()
+                cdp = (os.getenv('SHSCODE_OBSCURA_CDP') or settings.get('obscura_cdp') or '').strip()
+                if remote and cdp:
+                    raise ValueError('Configure only one Obscura WebSocket protocol.')
+                if not (remote or cdp):
+                    executable = (os.getenv('SHSCODE_OBSCURA_EXECUTABLE') or
+                                  settings.get('obscura_executable') or '').strip() or _obscura_on_path()
+                    if not executable:
+                        raise FileNotFoundError('Obscura not found. Configure an executable or WebSocket.')
+            elif provider != 'playwright':
+                raise ValueError('Unsupported browser provider.')
+            if remote or cdp:
+                _validate_endpoint(remote or cdp)
+                connect = chromium.connect_over_cdp if cdp else chromium.connect
+                self._browser = await connect(remote or cdp, timeout=60000)
+                transport = 'cdp' if cdp else 'playwright-ws'
+            else:
+                self._browser = await chromium.launch(executable_path=executable,
+                                                      headless=bool(settings.get('headless', True)),
+                                                      args=mobile_args)
+                transport = 'executable' if executable else 'bundled'
+            self._page = await self._browser.new_page()
+            self._tabs.append(self._page)
+            self._provider = provider
+            return transport
 
+        reason = ''
         try:
             try:
-                self._browser = await launch(requested)
-                self._provider = requested
-            except Exception as first_error:
-                if requested == fallback:
+                transport = await launch(requested)
+            except Exception as exc:
+                if requested == fallback or fallback == 'none':
                     raise
-                self._browser = await launch(fallback)
-                self._provider = fallback
-                self._emit("browser_provider", requested=requested, selected=fallback,
-                           fallback=True, reason=type(first_error).__name__)
-            self._page = await self._browser.new_page()
-            if self._provider == requested:
-                self._emit("browser_provider", requested=requested, selected=self._provider,
-                           fallback=False)
+                if self._browser is not None:
+                    await self._browser.close()
+                    self._browser = None
+                reason = ('runtime not found' if isinstance(exc, FileNotFoundError) else
+                          'invalid configuration' if isinstance(exc, ValueError) else 'startup failed')
+                transport = await launch(fallback)
+            self._emit('browser_provider', requested=requested, selected=self._provider,
+                       fallback=bool(reason), reason=reason, transport=transport)
         except BaseException:
             await self.cleanup()
             raise
+
+    async def live_frames(self):
+        page = self._page
+        retry = False
+        if page is not None and not page.is_closed():
+            from playwright.async_api import Error
+            session = None
+            latest = None
+
+            async def receive(event):
+                nonlocal latest
+                image = event['data']
+                if len(image.rstrip('=')) * 3 // 4 <= 256 * 1024:
+                    latest = image
+                with suppress(Error):
+                    await session.send('Page.screencastFrameAck', {'sessionId': event['sessionId']})
+
+            try:
+                session = await page.context.new_cdp_session(page)
+                session.on('Page.screencastFrame', receive)
+                await session.send('Page.startScreencast', {
+                    'format': 'jpeg', 'quality': 55, 'maxWidth': 960, 'maxHeight': 640,
+                    'everyNthFrame': 1,
+                })
+                first_frame_deadline = asyncio.get_running_loop().time() + 1.5
+                while page is self._page and not page.is_closed():
+                    # Only the latest image survives transport backpressure.
+                    if latest:
+                        image, latest = latest, None
+                        first_frame_deadline = None
+                        yield {'image': image, 'provider': self._provider, 'url': page.url[:1024],
+                               'stream': 'screencast'}
+                    elif first_frame_deadline and asyncio.get_running_loop().time() > first_frame_deadline:
+                        break
+                    else:
+                        yield None
+                    await asyncio.sleep(1 / 12)
+            except Error as exc:
+                # Initial navigation can swap Chromium targets during attachment.
+                retry = 'Not attached to an active page' in str(exc)
+            finally:
+                if session is not None:
+                    session.remove_listener('Page.screencastFrame', receive)
+                    with suppress(Error):
+                        await session.send('Page.stopScreencast')
+                    with suppress(Error):
+                        await session.detach()
+
+        while page is self._page:
+            frame = await self.live_frame()
+            yield {**frame, 'stream': 'snapshot'} if frame else None
+            await asyncio.sleep(0.5)
+            if retry:
+                return
 
     async def live_frame(self) -> dict[str, str] | None:
         page = self._page
@@ -159,10 +238,15 @@ class BrowserUseTool(BaseTool):
         try:
             await self._ensure_browser()
         except Exception as e:
-            self._emit("browser_error", action=action, error=type(e).__name__)
-            if os.getenv('SHSCODE_PLAYWRIGHT_WS'):
-                return ToolResult(error='Could not connect to the configured browser. Check the server and browser version.')
-            return ToolResult(error=str(e))
+            reason = ('Browser runtime not found. Configure an executable or WebSocket.'
+                      if isinstance(e, FileNotFoundError) else
+                      'Invalid browser configuration. Check the provider and secure WebSocket protocol.'
+                      if isinstance(e, ValueError) else
+                      'Could not start the configured browser. Check installation, endpoint and browser version.')
+            if isinstance(e.__cause__, ImportError):
+                reason = str(e)
+            self._emit('browser_error', action=action, error=reason)
+            return ToolResult(error=reason)
 
         page = self._page
         self._emit("browser_action", action=action, selector=selector or "", url=url or "")
@@ -215,6 +299,7 @@ class BrowserUseTool(BaseTool):
 
         if action == "new_tab":
             self._page = await self._browser.new_page()
+            self._tabs.append(self._page)
             if url:
                 await self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
             self._emit("browser_action", action=action, url=self._page.url)
@@ -222,8 +307,11 @@ class BrowserUseTool(BaseTool):
 
         if action == "close_tab":
             await page.close()
-            pages = self._browser.contexts[0].pages if self._browser.contexts else []
-            self._page = pages[-1] if pages else await self._browser.new_page()
+            # A remote CDP browser may have other users' tabs in its default context.
+            self._tabs = [tab for tab in self._tabs if not tab.is_closed()]
+            if not self._tabs:
+                self._tabs.append(await self._browser.new_page())
+            self._page = self._tabs[-1]
             self._emit("browser_action", action=action, url=self._page.url)
             return ToolResult(output="Tab closed.")
 
@@ -248,6 +336,8 @@ class BrowserUseTool(BaseTool):
                     await getattr(resource, method)()
                 except Exception:
                     pass
+        self._tabs.clear()
         self._browser = None
         self._page = None
         self._playwright = None
+        self._provider = ''

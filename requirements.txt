@@ -18,7 +18,8 @@ cryptography>=42
 #
 # browser  = playwright>=1.44  crawl4ai>=0.3
 # search   = duckduckgo-search>=6.2
-# server   = uvicorn[standard]>=0.30
+# server   = uvicorn[standard]>=0.30 + windows-pty
+# windows-pty = pywinpty>=2.0.14 (Windows only)
 # cli      = rich>=13.0  prompt_toolkit>=3.0
 # cron     = croniter>=2.0
 # ollama   = ollama>=0.2.0
