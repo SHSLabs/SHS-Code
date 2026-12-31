@@ -98,7 +98,7 @@ def main():
                     names = {n[2:]: n for n in archive.namelist()}
                     paths = subprocess.check_output(['git', 'ls-files', 'app', 'tests', 'providers', 'src', 'desktop',
                                                      'docs', 'run*.py', 'main.py', 'scripts', 'Dockerfile', 'docker-compose.yml',
-                                                     'requirements.txt', 'LICENSE', 'README.md', 'pyproject.toml', 'config.toml'],
+                                                     'requirements.txt', 'LICENSE', 'NOTICE', 'README.md', 'pyproject.toml', 'config.toml'],
                                                     cwd=ANDROID.parent, text=True)
                     for path in paths.splitlines():
                         assert archive.read(names['opt/shs/' + path]) == (ANDROID.parent / path).read_bytes(), path

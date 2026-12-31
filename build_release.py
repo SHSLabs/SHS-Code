@@ -7,8 +7,7 @@ Usage:
     python build_release.py
 
 Output:
-    release/shscode          (Linux/macOS)
-    release/shscode.exe      (Windows)
+    release/shscode-v<version>-<platform>-<arch>[.exe] and a ZIP archive
 
 Requirements:
     pip install pyinstaller
@@ -17,14 +16,15 @@ Run this script on each target platform separately,
 or in a VM/Docker container for cross-platform builds.
 """
 
-import os
 import platform
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT    = Path(__file__).parent
+from app import __version__
+
+ROOT    = Path(__file__).resolve().parent
 RELEASE = ROOT / "release"
 DIST    = ROOT / "dist"
 BUILD   = ROOT / "build"
@@ -33,12 +33,12 @@ OS      = platform.system()           # Linux | Darwin | Windows
 ARCH    = platform.machine().lower()  # x86_64 | arm64 | amd64
 
 EXE_NAME = "shscode.exe" if OS == "Windows" else "shscode"
-TAG_NAME = f"v5.1.1-{OS.lower()}-{ARCH}"
+TAG_NAME = f"v{__version__}-{OS.lower()}-{ARCH}"
 
 
 def run(cmd: list[str]) -> None:
     print(f"  $ {' '.join(cmd)}")
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, cwd=ROOT, check=True)
 
 
 def ensure_pyinstaller() -> None:
@@ -49,14 +49,6 @@ def ensure_pyinstaller() -> None:
         run([sys.executable, "-m", "pip", "install", "pyinstaller", "-q"])
 
 
-def clean() -> None:
-    for d in [DIST, BUILD, RELEASE]:
-        if d.exists():
-            shutil.rmtree(d)
-    for spec in ROOT.glob("*.spec"):
-        spec.unlink()
-
-
 def build() -> None:
     print(f"\n{'='*60}")
     print(f"  Building SHS Code {TAG_NAME}")
@@ -64,8 +56,7 @@ def build() -> None:
     print(f"{'='*60}\n")
 
     ensure_pyinstaller()
-    clean()
-    RELEASE.mkdir(parents=True)
+    RELEASE.mkdir(parents=True, exist_ok=True)
 
     hidden = [
         "app.agent",
@@ -91,15 +82,20 @@ def build() -> None:
 
     cmd = [
         sys.executable, "-m", "PyInstaller",
-        "main.py",
+        str(ROOT / "main.py"),
+        "--paths", str(ROOT),
         "--name", "shscode",
         "--onefile",
         "--clean",
         "--noconfirm",
         "--distpath", str(DIST),
-        "--workpath", str(BUILD),
-        "--add-data", f"config.toml{os.pathsep}.",
-        "--add-data", f"requirements.txt{os.pathsep}.",
+        "--workpath", str(BUILD / "_pyinstaller" / "cli"),
+        "--specpath", str(BUILD),
+        "--collect-data", "app",
+        "--add-data", f"{ROOT / 'LICENSE'}:.",
+        "--add-data", f"{ROOT / 'NOTICE'}:.",
+        "--add-data", f"{ROOT / 'config.toml'}:.",
+        "--add-data", f"{ROOT / 'requirements.txt'}:.",
         *hidden_imports,
         "--strip" if OS != "Windows" else "",
     ]
@@ -121,7 +117,7 @@ def build() -> None:
     shutil.make_archive(str(archive), "zip", RELEASE, dst.name)
 
     print(f"\n{'='*60}")
-    print(f"  ✓ Build complete!")
+    print("  Build complete!")
     print(f"  Executable : {dst}")
     print(f"  Archive    : {archive}.zip")
     print(f"{'='*60}\n")

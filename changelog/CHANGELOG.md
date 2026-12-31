@@ -1,15 +1,28 @@
 # Changelog
 
-All notable changes to **ManusClaw** are documented in this file.
+All notable changes to **SHS-Code** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased] — 2026-12-31
+## [4.5.0] — 2026-12-31
 
-### Transformation Slice 12 — host workflow gaps
+[Release notes and platform status](../RELEASE-NOTES.md) · [Feature guide](../NEW-FEATURES.md)
+
+### Desktop and mobile packaging
+
+- Aligned package, CLI and desktop build versions. Bumped Android to `4.5.0-android.2` (version code 2) and retained the separately pinned ARM64 Linux guest.
+- Fixed missing GUI assets and built-in skills when packaging directly from a checkout. Bundles include NOTICE alongside LICENSE. The legacy release builder no longer deletes unrelated builds and releases.
+- Prevented foreign-platform PyInstaller builds from being mislabeled. The launcher waits for its own server before opening a browser, handles absent Windows console streams and shuts down on terminal interrupts without a duplicate traceback.
+
+### GUI and workflow fixes
+
+- Fixed session continuation, narrow-screen panel refresh, diff and log handling before the first commit, QA results, GitHub actions and error display. Restored the diff legend in Help.
+- Added provider profiles and CLI task overrides, a persistent Linux terminal, streamed pipeline stages, cancellation and Plan-mode debug drafts. Extended the Android bridge for sessions, approvals and activity.
+
+### Host workflows
 
 - Added per-role token deltas to the multi-agent pipeline WebSocket while preserving stage reports and the REST response.
 - Added bounded, viewer-opt-in browser frames for trusted GUI clients while the agent browser is active.
@@ -17,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added dry-run and opt-in code-signing / installer verification configuration for Windows and macOS. No installer was built, signed, distributed or certified.
 - Added local Chromium and fixture coverage; desktop OS, live-provider, screen-reader and production-signing acceptance remain open.
 
-### Transformation Slice 10 — native Responses API and speed improvements
+### Native Responses API and speed improvements
 
 - Added a native OpenAI Responses-format client path for OpenAI and universal providers, including reasoning items, encrypted reasoning continuity, function calls, and streamed output events.
 - Added automatic Responses-versus-Chat endpoint selection with explicit endpoint overrides and connection/session reuse.
@@ -556,7 +569,7 @@ bug-fix pass:
 ## [5.1.0] — 2026 (prior release)
 
 Enterprise-grade enhancement release. See the `## 🆕 What's New in v5.1`
-section in [README.md](README.md) for the feature highlights, and the
+section in [README.md](../README.md) for the feature highlights, and the
 `911fc1e` / `6a0b7f7` commits on `main` for the implementation history.
 
 ---

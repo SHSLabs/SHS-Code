@@ -1,8 +1,23 @@
-# New Features — Transformation Slice 10
+# What's new in SHS-Code 4.5.0
 
-**Date:** 2026-12-31
+**2026-12-31** · [Release notes](RELEASE-NOTES.md) · [Changelog](changelog/CHANGELOG.md)
 
-Slice 10 focuses on the LLM provider boundary and the hot paths used by ordinary agent turns. It is an implementation slice, not a claim of complete provider or platform parity.
+## Working in a project
+
+- Manage named provider profiles, masked credentials, models, thinking levels and token limits. Override a provider for a CLI task without switching the saved default.
+- Select a workspace, open tasks and resume a session in Agent. Edit text with conflict checks, review the last 20 snapshots per path and drag files into existing directories on the same filesystem.
+- Keep a Linux shell open across panel changes, interrupt a command or start a new shell. The one-command fallback remains available. The terminal runs with the server's permissions, not inside a separate sandbox.
+- Watch role output as the multi-agent pipeline progresses. Review stage results, stop the run or open a Plan-mode debug draft with the original goal and evidence. Opening a draft does not send it.
+
+## GUI and visual activity
+
+- Opt into periodic viewport frames while the agent browser is active. These are bounded snapshots, not a recording. Obscura needs a compatible configured runtime; local browser checks used Chromium.
+- Show or hide the bundled SHS-Agent portrait. Navigate panels by keyboard with visible focus, reduced-motion support and a compact layout on narrow screens.
+- Review changes before a repository's first commit, see individual QA failures and GitHub errors, and use the Help legend to interpret additions and removals in a diff.
+
+## Desktop and Android
+
+The desktop launcher serves `/gui` on loopback and opens your system browser. The native Windows and macOS packaging commands support signing and verification on their respective hosts. Android uses a Compose interface and Python bridge for provider selection, sessions, approvals, terminal commands and activity. See the [build matrix](RELEASE-NOTES.md) for what was actually built and tested.
 
 ## Native Responses API
 
@@ -31,7 +46,7 @@ Slice 10 focuses on the LLM provider boundary and the hot paths used by ordinary
 ## Honest limits
 
 - A provider must implement the Responses API for `/responses` requests to work. Automatic selection is compatibility logic, not a guarantee that an arbitrary OpenAI-compatible service supports the protocol.
-- No live vendor matrix is claimed by this slice. Provider authentication, model availability, quotas, rate limits, and vendor-specific event behavior still require environment-specific testing.
+- There is no verified live vendor matrix. Provider authentication, model availability, quotas, rate limits, and vendor-specific event behavior still require environment-specific testing.
 - The benchmark script reports local medians, not a universal speedup percentage. Results vary with hardware, event-loop scheduling, provider latency, model behavior, and tool mix.
 - Read-only classification is intentionally conservative. Writes, shell commands, agent delegation, interactive approval, and dependent calls are not treated as safe parallel work.
 - The Responses path preserves the existing Chat-shaped internal contract; it is not a new public conversation schema or a replacement for Chat Completions.

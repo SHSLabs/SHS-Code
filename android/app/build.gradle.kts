@@ -12,8 +12,8 @@ android {
         // Android's target-29 W^X rule prevents execution of extracted Linux
         // programs. This is a sideloaded development build, like Termux.
         targetSdk = 28
-        versionCode = 1
-        versionName = "4.4.0-android.1"
+        versionCode = 2
+        versionName = "4.5.0-android.2"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -60,7 +60,7 @@ val packCore = tasks.register<Exec>("packCore") {
         include("base.py", "pack.py", "bridge.py", "gateway.py", "NOTICES.md", "requirements.lock", "debian.json")
     })
     inputs.files(fileTree("../..") {
-        include("providers/**", "docs/**", "src/**", "tests/**", "*.py", "*.toml", "LICENSE", "README.md",
+        include("providers/**", "docs/**", "src/**", "tests/**", "*.py", "*.toml", "LICENSE", "NOTICE", "README.md",
             "scripts/**", "desktop/**", "Dockerfile", "docker-compose.yml", "requirements.txt")
         exclude("**/__pycache__/**")
     })

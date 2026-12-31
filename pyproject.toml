@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shscode"
-version = "4.4.1"
+version = "4.5.0"
 description = "SHS Code: persistent autonomous AI coding agent by SHS Lab (Sazzad Hussain Shobuj)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Modified MIT License - see LICENSE file" }
+license = { text = "Open Reciprocity License (ORL) 1.0 - see LICENSE file" }
 authors = [{ name = "SHS Lab (Sazzad Hussain Shobuj)" }]
 
 dependencies = [
@@ -74,7 +74,7 @@ gmail = ["google-api-python-client>=2.100", "google-auth-httplib2>=0.1"]
 matrix = ["matrix-nio>=0.22"]
 
 # Native desktop GUI packaging
- desktop = ["pyinstaller>=6.10,<7", "pywebview>=5.3,<7"]
+desktop = ["pyinstaller>=6.10,<7", "playwright>=1.44"]
 
 # Companion apps
 companion = ["pystray>=0.19", "rumps>=0.2"]

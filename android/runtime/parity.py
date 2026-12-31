@@ -88,7 +88,8 @@ async def interactive():
         prompt = await receive('SHS Code>')
         assert 'phone-probe' in prompt['text'] and prompt['styles'], prompt['text']
         os.write(term.fd, b'/version\r')
-        version = await receive('SHS Code v4.4.0')
+        from app import __version__
+        version = await receive(f'SHS Code v{__version__}')
         assert '/version' in version['text']
         os.write(term.fd, b'quit\r')
         await receive()
@@ -98,9 +99,11 @@ async def interactive():
     from app.db.session import SessionDB
     db = SessionDB()
     try:
-        for flags in ([], ['--continue'], ['--session', 'replace']):
-            if 'replace' in flags:
-                flags[-1] = sid
+        sid = None
+        for option in ('', '--continue', '--session'):
+            flags = [option] if option else []
+            if option == '--session':
+                flags.append(sid)
             subprocess.run(['shscode', '--no-color', '--max-steps', '4', *flags, 'Local phone diagnostic'],
                            check=True, timeout=180, capture_output=True)
             rows = await db.get_sessions()

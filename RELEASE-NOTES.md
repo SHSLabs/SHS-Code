@@ -1,0 +1,45 @@
+# SHS-Code 4.5.0 — local builds
+
+**2026-12-31 · Slice 15 · Not published**
+
+This release adds named provider profiles, native Responses streaming, a persistent Linux terminal and live multi-agent role previews. The workspace now keeps up to 20 text snapshots per path and checks for conflicts before applying changes. Session resume, first-commit diffs, QA reporting and narrow-screen navigation have also been fixed. See [New features](NEW-FEATURES.md) and the [changelog](changelog/CHANGELOG.md).
+
+## Local artifacts
+
+Look in `release/` for the versioned files below. From that directory, run `sha256sum -c SHA256SUMS-4.5.0` on Linux before using them. The manifest covers this build only, not prior releases or the separate Android guest.
+
+| File | Purpose |
+| --- | --- |
+| `shscode-gui-linux-4.5.0` | Standalone Linux x86-64 desktop host |
+| `shscode-4.5.0-py3-none-any.whl` | Python package for Python 3.11+; pip installs dependencies separately |
+| `shscode-gui-windows-4.5.0-build-kit.zip` | Windows GUI sources, PowerShell wrapper and Inno Setup configuration |
+| `shscode-gui-macos-4.5.0-build-kit.zip` | macOS GUI sources, shell wrapper and package signing configuration |
+
+## Linux desktop
+
+From a trusted project directory, run the Linux x86-64 executable by path. It serves the GUI on `127.0.0.1:8765` and opens the default browser, not an embedded WebView. For headless use, add `--no-browser` and open `http://127.0.0.1:8765/gui` manually. Use `--port` to choose another port. Stop the host with Ctrl+C. Keep it on loopback: by default the terminal runs with your permissions and no server API key is set.
+
+The executable bundles Python, the GUI and built-in skills. Git history requires a Git workspace; opening that panel outside a repository can return an error. Browser automation needs a compatible browser installation. Provider credentials and optional integrations must be configured separately. The Linux build is unsigned.
+
+## Android
+
+The Android application ID is `org.shslab.shscode`, version `4.5.0-android.2` (code 2). It targets ARM64 devices running Android 11 or newer. This is a sideload-only development configuration, not a Play Store release. The legacy target SDK 28 is deliberate for the extracted Linux tools.
+
+The new Python core is embedded; the Linux guest is separate. First setup needs the pinned `linux.shs` (982,514,782 bytes) via the configured download or local file picker. Its unchanged SHA-256 is `a8e347b4dbeb27212288c9ea16dcb33b2f2ca807609ca96148fcd88a9db7a5e0`. The older runtime URL identifies the guest, not the app version. An in-place upgrade requires the same signing certificate; back up work before changing installations. No device was connected and this host lacks KVM, so install, launch and on-device instrumentation remain untested.
+
+## Windows and macOS build kits
+
+These ZIPs contain GUI source, native build configuration and a dry-run installer preview, **not** executable installers. Extract on the matching OS, activate a Python 3.11+ virtual environment and run `python -m pip install ".[desktop]"` from the extracted root. Use `python desktop/build.py --target gui` for a local build without the installer signing workflow.
+
+| Target | Preview on the target host | Requirements for a signed installer |
+| --- | --- | --- |
+| Windows | `./desktop/build.ps1 -SignedInstaller -DryRun` in PowerShell | Windows SDK SignTool, Inno Setup `ISCC` on PATH and `SHSCODE_WIN_CERT_SHA1` set to the signing certificate thumbprint |
+| macOS | `bash desktop/build.sh --platform macos --signed-installer --dry-run` | `codesign`, `productbuild`, `pkgutil` and Keychain identities named by `SHSCODE_MAC_APP_IDENTITY` and `SHSCODE_MAC_INSTALLER_IDENTITY` |
+
+Remove the dry-run flag to build and verify on the matching host. Expected outputs are `shscode-gui-windows-4.5.0-setup.exe` and `shscode-gui-macos-4.5.0.pkg` in `release/`. Native compilation, signing, macOS notarization and installation were not performed here.
+
+## Verification scope
+
+The 52 focused tests for packaging, entry points, identity, GUI workflows and the Android Python bridge passed on Linux. An isolated wheel installation reported `SHS Code v4.5.0`. Both native build kits were unpacked and their signing previews reproduced on Linux without signing credentials.
+
+The [previous full test report](TEST-REPORT.md) covers Slice 14, not a fresh full-suite run on these binaries. The live provider task ended with HTTP 503; no live vendor matrix or device acceptance is implied. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for distribution requirements.

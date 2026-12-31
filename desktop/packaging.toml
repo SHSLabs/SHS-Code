@@ -1,6 +1,5 @@
 # Build on the target OS with `python -m pip install '.[desktop]'`.
-# Linux needs GTK 3 and WebKit2GTK (or the pywebview Qt backend).
-# Windows needs the WebView2 runtime; macOS uses the system WKWebView.
+# The GUI launcher opens /gui in the system browser.
 [linux]
 archive = "gztar"
 executable = "SHSCode"

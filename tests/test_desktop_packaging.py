@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,7 +24,8 @@ def test_desktop_wrapper_dry_run():
 
 def test_native_gui_command_is_loopback_launcher_and_host_named():
     command = packaging.build_command("gui", "linux")
-    assert command[0] == "pyinstaller"
+    assert command[:3] == [sys.executable, "-m", "PyInstaller"]
+    assert command[command.index("--collect-data") + 1] == "app"
     assert str(ROOT / "desktop" / "launcher.py") in command
     assert "--onefile" in command
     assert "--windowed" in command
@@ -36,12 +39,39 @@ def test_platform_targets_and_companion_entry_points_exist():
     assert set(packaging.PLATFORMS) == {"linux", "macos", "windows"}
 
 
-def test_dry_run_has_no_build_side_effect(capsys):
+def test_dry_run_has_no_build_side_effect(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(packaging, "RELEASE", tmp_path)
     assert packaging.main(["--target", "gui", "--platform", "windows", "--dry-run"]) == 0
     output = capsys.readouterr().out
-    assert "pyinstaller" in output
+    assert "-m PyInstaller" in output
     assert "desktop/launcher.py" in output
-    assert not (ROOT / "release" / "shscode-gui-windows-4.4.1.exe").exists()
+    assert f"shscode-gui-windows-{packaging.VERSION}" in output
+    assert not list(tmp_path.iterdir())
+
+
+def test_build_versions_match():
+    from app import __version__
+
+    assert packaging.VERSION == __version__
+    gradle = (ROOT / "android/app/build.gradle.kts").read_text()
+    assert f'versionName = "{__version__}-android.' in gradle
+
+
+def test_unsigned_build_rejects_cross_compilation(monkeypatch):
+    monkeypatch.setattr(packaging, "host_platform", lambda: "linux")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("unexpected build"))
+    with pytest.raises(SystemExit, match="2"):
+        packaging.main(["--platform", "windows"])
+
+
+def test_launcher_requires_its_own_server_to_start():
+    from unittest.mock import Mock
+    from desktop.launcher import _wait_for_server
+
+    thread = Mock()
+    thread.is_alive.side_effect = [True, False]
+    assert not _wait_for_server(Mock(started=False), thread)
+    assert _wait_for_server(Mock(started=True), Mock())
 
 
 def test_packaging_config_excludes_credentials():
@@ -52,9 +82,9 @@ def test_packaging_config_excludes_credentials():
 
 
 @pytest.mark.parametrize(("system", "tools", "variables"), [
-    ("macos", ["pyinstaller", "codesign", "productbuild", "pkgutil"],
+    ("macos", [sys.executable, "codesign", "productbuild", "pkgutil"],
      ["SHSCODE_MAC_APP_IDENTITY", "SHSCODE_MAC_INSTALLER_IDENTITY"]),
-    ("windows", ["pyinstaller", "signtool", "signtool", "ISCC", "signtool", "signtool"],
+    ("windows", [sys.executable, "signtool", "signtool", "ISCC", "signtool", "signtool"],
      ["SHSCODE_WIN_CERT_SHA1"]),
 ])
 def test_signed_dry_run_uses_placeholders(system, tools, variables, monkeypatch, capsys):
@@ -63,7 +93,7 @@ def test_signed_dry_run_uses_placeholders(system, tools, variables, monkeypatch,
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("dry run executed a command"))
     assert packaging.main(["--platform", system, "--signed-installer", "--dry-run"]) == 0
     output = capsys.readouterr().out
-    assert [line.split()[0] for line in output.splitlines()] == tools
+    assert [shlex.split(line)[0] for line in output.splitlines()] == tools
     assert all(variable in output for variable in variables)
     assert "not-for-logs" not in output
     if system == "macos":
@@ -92,7 +122,7 @@ def test_only_verified_installers_leave_staging(valid, monkeypatch, tmp_path):
     monkeypatch.setattr(packaging, "host_platform", lambda: "windows")
     monkeypatch.setattr(packaging, "RELEASE", tmp_path / "release")
     monkeypatch.setenv("SHSCODE_WIN_CERT_SHA1", "B" * 40)
-    output = "shscode-gui-windows-4.4.1-setup.exe"
+    output = f"shscode-gui-windows-{packaging.VERSION}-setup.exe"
 
     def run(command, *, cwd, check):
         assert check and cwd == ROOT

@@ -12,12 +12,14 @@ import platform
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "release"
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 PLATFORMS = {
     "linux": {"suffix": "", "windowed": False},
@@ -39,7 +41,7 @@ def host_platform() -> str:
 
 
 def build_command(target: str = "gui", target_platform: str | None = None,
-                  *, one_dir: bool = False, version: str = "4.4.1",
+                  *, one_dir: bool = False, version: str = VERSION,
                   staging: Path | None = None) -> list[str]:
     target_platform = target_platform or host_platform()
     if target not in TARGETS:
@@ -48,8 +50,9 @@ def build_command(target: str = "gui", target_platform: str | None = None,
         raise ValueError(f"unknown platform: {target_platform}")
     entry, _ = TARGETS[target]
     name = "SHSCode" if staging else f"shscode-{target}-{target_platform}-{version}"
+    # Collection runs before --paths takes effect; module mode exposes the checkout.
     cmd = [
-        "pyinstaller",
+        sys.executable, "-m", "PyInstaller",
         "--onedir" if one_dir else "--onefile",
         "--noconfirm",
         "--clean",
@@ -58,7 +61,8 @@ def build_command(target: str = "gui", target_platform: str | None = None,
         "--workpath", str(ROOT / "build" / "_pyinstaller" / target),
         "--specpath", str(ROOT / "build"),
         "--paths", str(ROOT),
-        "--add-data", f"{ROOT / 'LICENSE'}{os.pathsep}.",
+        "--add-data", f"{ROOT / 'LICENSE'}:.",
+        "--add-data", f"{ROOT / 'NOTICE'}:.",
         "--collect-data", "app",
         "--collect-submodules", "app",
         "--collect-all", "pydantic",
@@ -116,31 +120,31 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build a native SHS Code desktop package")
     parser.add_argument("--target", choices=sorted(TARGETS), default="gui")
     parser.add_argument("--platform", choices=sorted(PLATFORMS), default=None)
-    parser.add_argument("--version", default="4.4.1")
+    parser.add_argument("--version", default=VERSION)
     parser.add_argument("--onedir", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--signed-installer", action="store_true",
                         help="Build and verify a native Windows or macOS GUI installer")
     args = parser.parse_args(argv)
+    system = args.platform or host_platform()
+    if not args.dry_run and system != host_platform():
+        parser.error("PyInstaller builds must run on the target OS; use --dry-run to preview")
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", args.version):
+        parser.error("version must be MAJOR.MINOR.PATCH")
     if not args.signed_installer:
-        command = build_command(args.target, args.platform, one_dir=args.onedir, version=args.version)
+        command = build_command(args.target, system, one_dir=args.onedir, version=args.version)
         print(shlex.join(command))
         if not args.dry_run:
             subprocess.run(command, cwd=ROOT, check=True)
         return 0
 
-    system = args.platform or host_platform()
     if args.target != "gui" or args.onedir or system not in {"macos", "windows"}:
         parser.error("--signed-installer requires Windows or macOS GUI and selects its own bundle format")
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", args.version):
-        parser.error("installer version must be MAJOR.MINOR.PATCH")
     if args.dry_run:
         _, commands = installer_commands(system, args.version, Path("<staging>"), dry_run=True)
         for command in commands:
             print(shlex.join(command))
         return 0
-    if system != host_platform():
-        parser.error("signed installers must be built on the target OS")
     with tempfile.TemporaryDirectory(dir=RELEASE.parent) as staging:
         try:
             installer, commands = installer_commands(system, args.version, Path(staging), dry_run=False)

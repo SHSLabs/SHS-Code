@@ -7,7 +7,6 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tomllib
@@ -111,7 +110,7 @@ def core():
     # migrations and the real GUI. Never glob local configs, build or test data.
     paths = subprocess.check_output(['git', 'ls-files', 'app', 'src', 'providers', 'tests', 'desktop',
                                      'scripts', 'Dockerfile', 'docker-compose.yml', 'requirements.txt',
-                                     'docs', 'LICENSE', 'README.md', 'pyproject.toml', 'main.py',
+                                     'docs', 'LICENSE', 'NOTICE', 'README.md', 'pyproject.toml', 'main.py',
                                      'run*.py', 'config.toml'], cwd=REPO, text=True).splitlines()
     for path in paths:
         dst = project / path

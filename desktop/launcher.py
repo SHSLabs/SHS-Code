@@ -5,20 +5,20 @@ The host binds to loopback by default and opens the existing /gui surface.
 from __future__ import annotations
 
 import argparse
-import socket
+import os
+import signal
+import sys
 import threading
 import time
 import webbrowser
 
 
-def _wait_for_server(host: str, port: int, timeout: float = 15.0) -> bool:
+def _wait_for_server(server, thread: threading.Thread, timeout: float = 15.0) -> bool:
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            with socket.create_connection((host, port), timeout=0.25):
-                return True
-        except OSError:
-            time.sleep(0.1)
+    while thread.is_alive() and time.monotonic() < deadline:
+        if server.started:
+            return True
+        thread.join(timeout=0.1)
     return False
 
 
@@ -29,21 +29,29 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
 
+    # Windows windowed builds have no console streams; Uvicorn checks isatty().
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w")
+
     import uvicorn
     from app.server.main import app
 
     server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info"))
     thread = threading.Thread(target=server.run, name="shscode-server", daemon=True)
     thread.start()
-    if not _wait_for_server(args.host, args.port):
+    if not _wait_for_server(server, thread):
         raise SystemExit(f"SHS Code server did not start on {args.host}:{args.port}")
+    # A terminal interrupt can reach both the one-file bootloader and its child.
+    def stop(signum, frame):
+        server.should_exit = True
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
     if not args.no_browser:
         webbrowser.open(f"http://{args.host}:{args.port}/gui")
-    try:
-        thread.join()
-    except KeyboardInterrupt:
-        server.should_exit = True
-        thread.join(timeout=5)
+    thread.join()
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 # Compiles the GUI into a standalone executable for Linux, macOS, or Windows.
 # Usage:
 #   bash build_desktop.sh              # auto-detect current platform
-#   bash build_desktop.sh --gui        # package the full native /gui window (install .[desktop])
+#   bash build_desktop.sh --gui        # package the local /gui browser host (install .[desktop])
 #   bash build_desktop.sh --gui --dry-run
 #   bash build_desktop.sh --flet       # build Flet GUI (default)
 #   bash build_desktop.sh --cli        # build CLI only (PyInstaller, no GUI)
@@ -12,7 +12,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-VERSION="4.0.0"
+cd "$(dirname "$0")"
+VERSION=$(python3 -c 'from app import __version__; print(__version__)')
 MODE=""
 BUNDLE="onefile"
 NATIVE_TARGET=""
@@ -34,7 +35,7 @@ if [[ -n "$NATIVE_TARGET" || "$DRY_RUN" == "true" ]]; then
   NATIVE_ARGS=(--target "${NATIVE_TARGET:-${MODE:-gui}}")
   [[ "$BUNDLE" == "onedir" ]] && NATIVE_ARGS+=(--onedir)
   [[ "$DRY_RUN" == "true" ]] && NATIVE_ARGS+=(--dry-run)
-  exec python3 "$(dirname "$0")/desktop/build.py" "${NATIVE_ARGS[@]}"
+  exec python3 desktop/build.py "${NATIVE_ARGS[@]}"
 fi
 MODE="${MODE:-flet}"
 
@@ -89,7 +90,7 @@ echo "[2/4] Running PyInstaller…"
 BUNDLE_FLAG="--${BUNDLE}"
 
 # shellcheck disable=SC2086
-pyinstaller \
+python3 -m PyInstaller \
   $BUNDLE_FLAG \
   $WINDOW_FLAGS \
   $ICON_FLAG \
@@ -99,7 +100,10 @@ pyinstaller \
   --specpath build \
   --noconfirm \
   --clean \
-  --add-data "app:app" \
+  --paths "$PWD" \
+  --collect-data app \
+  --add-data "$PWD/LICENSE:." \
+  --add-data "$PWD/NOTICE:." \
   --collect-all tenacity \
   --collect-all pydantic \
   $EXTRA_FLAGS \

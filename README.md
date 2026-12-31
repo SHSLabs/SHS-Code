@@ -9,11 +9,11 @@
 <p align="center">
   <a href="https://github.com/shslab-org/shs-code"><img src="https://img.shields.io/badge/repo-shs--code-blue?style=for-the-badge&logo=github" alt="repo" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.11-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="python >=3.11" />
-  <img src="https://img.shields.io/badge/version-4.4.1-00C853?style=for-the-badge" alt="version 4.4.1" />
+  <img src="https://img.shields.io/badge/version-4.5.0-00C853?style=for-the-badge" alt="version 4.5.0" />
   <a href="https://github.com/SHSLabs/shs-benchmark"><img src="https://img.shields.io/badge/benchmark_R2-1977%2F2000-gold?style=for-the-badge" alt="SHS Benchmark Round 2: 1977/2000" /></a>
   <a href="https://github.com/SHSLabs/shs-benchmark"><img src="https://img.shields.io/badge/vs_Claude_Code-1939%2F2000-lightgrey?style=for-the-badge" alt="Claude Code: 1939/2000" /></a>
-  <img src="https://img.shields.io/badge/license-Modified%20MIT-lightgrey?style=for-the-badge" alt="license" />
-  <img src="https://img.shields.io/badge/tests-868%20passing-brightgreen?style=for-the-badge" alt="tests" />
+  <img src="https://img.shields.io/badge/license-ORL%201.0-lightgrey?style=for-the-badge" alt="Open Reciprocity License 1.0" />
+  <a href="TEST-REPORT.md">Test report</a>
   <img src="https://img.shields.io/badge/team-103%20agents-ff6f00?style=for-the-badge" alt="team103" />
   <img src="https://img.shields.io/badge/GUI-Web%20%2B%20CLI-9C27B0?style=for-the-badge" alt="gui" />
 </p>
@@ -28,9 +28,11 @@
 > This README is the product homepage. The Docs repo is the complete manual.
 
 > ### 🛡️ Attribution & Forks — Please Read
-> SHS-Code attributes its own commits to the **[SHS-Agent](https://github.com/SHS-Agent)** automation identity (§ SHS-Agent Identity). If you would prefer **not** to credit SHS-Agent in your commits/PRs, you are free to **fork SHS-Code and remove that attribution** from your fork — see [§ Fork & Customize](#-fork--customize). The license permits it; the choice is yours.
+> The [SHS-Agent](https://github.com/SHS-Agent) automation identity is distinct from the attribution required by [LICENSE](LICENSE) and [NOTICE](NOTICE). See [Fork & Customize](#-fork--customize).
 
-**Code repository:** [github.com/shslab-org/shs-code](https://github.com/shslab-org/shs-code) · **Version:** `4.4.1` · **Python:** `>=3.11` · **Distribution:** `shscode` · **Import package:** `app` · **License:** Modified MIT (see `LICENSE`)
+**Code repository:** [github.com/shslab-org/shs-code](https://github.com/shslab-org/shs-code) · **Version:** `4.5.0` · **Python:** `>=3.11` · **Distribution:** `shscode` · **Import package:** `app` · **License:** [Open Reciprocity License 1.0](LICENSE)
+
+[What's new in 4.5.0](#whats-new-in-450) · [Build the desktop GUI](#build-the-desktop-gui) · [Release notes](RELEASE-NOTES.md)
 
 ---
 
@@ -172,17 +174,15 @@ Most chat assistants *answer*. SHS-Code **executes**.
 
 ---
 
-# ✨ Transformation Slice 12 — Host workflow gaps
+## What's new in 4.5.0
 
-Slice 12 adds incremental multi-agent role previews; continuous browser frames during active browser use in an opted-in GUI; an activity-character switch and bundled SHS-Agent portrait; text artifact snapshots with up to 20 retained versions; workspace file drag-and-drop moves; keyboard, focus and reduced-motion improvements; and opt-in native Windows/macOS signing commands.
+- **Provider profiles:** switch providers and models, adjust thinking and token limits, and use CLI task overrides without replacing the saved default.
+- **Workspace:** move files to existing directories, compare changes and restore text snapshots with conflict checks. History keeps up to 20 versions per path.
+- **Agent and pipeline:** watch role output arrive, review QA feedback and open a debug draft without sending it. The Linux terminal keeps its working directory and environment between commands.
+- **Visual activity:** opt into browser frames while the agent is browsing. Toggle the bundled SHS-Agent portrait, use keyboard navigation or enable reduced motion.
+- **GUI fixes:** resume sessions in Agent, review staged changes before the first commit and see individual QA failures and GitHub errors.
 
-See [NEW-FEATURES.md](NEW-FEATURES.md) and [TRANSFORM-CHECKLIST.md](TRANSFORM-CHECKLIST.md) for the verified paths, platform boundaries and remaining acceptance gaps.
-
----
-
-# ✨ Transformation Slice 10 — Native Responses API & Speed
-
-Slice 10 improves the provider boundary and common agent-loop hot paths without changing the public Chat-shaped agent contract.
+### Native Responses API and performance
 
 - **Native Responses API:** OpenAI and universal clients can use `/responses` with reasoning models, encrypted reasoning continuity, function calls, and streamed output events.
 - **Automatic endpoint selection:** compatible clients can detect Responses versus Chat Completions endpoints, reuse the selected mode, and avoid probing again for ordinary request errors. Explicit `/responses` and `/chat/completions` endpoints remain supported.
@@ -191,7 +191,20 @@ Slice 10 improves the provider boundary and common agent-loop hot paths without 
 - **Connection reuse:** the universal HTTP client keeps a connection pool across requests and alternating credentials, reducing repeated connection setup.
 - **Context and editing hot paths:** warm token estimates, safer compaction boundaries, and simpler in-memory cleanup reduce repeated work while preserving tool-call blocks.
 
-The feature is covered by local protocol fixtures and a local benchmark script. It does **not** claim that every provider implements the Responses API, that a live vendor matrix passed, or that cross-platform latency budgets have been met. See [`NEW-FEATURES.md`](NEW-FEATURES.md) for the detailed feature and limitation boundary.
+Provider support varies. See [New features](NEW-FEATURES.md) for protocol details and limits, [release notes](RELEASE-NOTES.md) for verified builds, and the [changelog](changelog/CHANGELOG.md) for release history.
+
+### Build the desktop GUI
+
+From the repository root, activate a Python 3.11+ virtual environment on the target OS and run:
+
+```sh
+python -m pip install '.[desktop]'
+python desktop/build.py --target gui
+```
+
+Run `./release/shscode-gui-linux-4.5.0` on Linux x86-64. The launcher opens the system browser at `http://127.0.0.1:8765/gui`; use `--no-browser` for manual access or `--port 8766` if busy. Start in a trusted project directory. The terminal runs with your permissions. Browser automation separately requires a compatible browser, e.g. `python -m playwright install chromium` in the build environment.
+
+PyInstaller builds on the host OS only. Preview installer steps with `python desktop/build.py --platform windows --signed-installer --dry-run` or replace `windows` with `macos`. For Android ARM64, see the [runtime and build instructions](ANDROID-MISSION-REPORT.md#build-and-verify); the debug APK requires a separate `linux.shs` guest on first use.
 
 ---
 
@@ -1939,7 +1952,7 @@ See `CONTRIBUTING.md` and `CODE_OF_CONDUCT.md`.
 4. 📝 Update docs (`docs/`) for user-facing changes.
 5. 🚀 Open a PR with evidence: commands run, tests, doctor output.
 
-By contributing you agree to the **Modified MIT License** terms (see `LICENSE`).
+See [LICENSE](LICENSE) for the Open Reciprocity License 1.0 terms.
 
 ---
 
@@ -2009,22 +2022,22 @@ It covers:
 
 # 🍴 Fork & Customize
 
-SHS-Code is released under a **Modified MIT License** — you are free to fork, modify, and redistribute it, including removing or replacing the SHS-Agent attribution.
+SHS-Code uses the [Open Reciprocity License 1.0](LICENSE). Review its source, redistribution, network-use and attribution requirements before sharing a fork.
 
 > ### 🛡️ Removing SHS-Agent Attribution
 > If you prefer **not** to credit the SHS-Agent identity in your commits, PRs, or contributor lists, you are welcome to:
 >
 > 1. **Fork** SHS-Code into your own repository.
-> 2. **Remove** the SHS-Agent identity constants from `app/agent_identity.py`, the git shim under `~/.shscode/shims/`, and any GitHubProvider attribution logic you don't want.
+> 2. **Remove** the SHS-Agent identity constants from `app/git_providers/agent_identity.py`, the git shim under `~/.shscode/shims/`, and any GitHubProvider attribution logic you don't want.
 > 3. **Rebrand** the automation identity to your own account, bot, or remove it entirely — your call.
 >
-> The license permits this. Attribution is the default for **SHS Lab's own upstream distribution** — your fork is yours to shape.
+> Changing the Git automation identity does not remove the attribution requirements in [NOTICE](NOTICE).
 
 **Where the attribution lives (for fork maintainers):**
 
 | Location | What it does |
 |---|---|
-| `app/agent_identity.py` | Constants (`SHS-Agent`, `<id>+<login>@users.noreply.github.com`) |
+| `app/git_providers/agent_identity.py` | Constants (`SHS-Agent`, `<id>+<login>@users.noreply.github.com`) |
 | `~/.shscode/shims/git` | Runtime git shim forcing identity env vars |
 | `app/git_providers/github_provider.py` | `commit()` / `pull()` forcing author / committer |
 | CLI / server startup | Exports `GIT_AUTHOR_*` / `GIT_COMMITTER_*` for child processes |
@@ -2032,13 +2045,13 @@ SHS-Code is released under a **Modified MIT License** — you are free to fork, 
 
 **Rules that remain true even after forking:**
 
-- The Modified MIT License text must be preserved in redistributed copies.
+- Preserve [LICENSE](LICENSE) and [NOTICE](NOTICE) in redistributed copies.
 - Human work in human shells (outside SHS-Code) should keep the human's identity in your fork too — that rule is about *honesty*, not branding.
 
 ---
 
 <p align="center">
-  <b>SHS-Code 4.4.1 — Persistent Autonomous AI Coding Agent · SHS Lab</b><br/>
+  <b>SHS-Code 4.5.0 — Persistent Autonomous AI Coding Agent · SHS Lab</b><br/>
   <em>Plan · Implement · Verify — with memory, tools, skills, MCP, Team103, streaming, GUI, and the SHS-Agent identity.</em>
 </p>
 
