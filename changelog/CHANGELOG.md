@@ -27,8 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added per-role token deltas to the multi-agent pipeline WebSocket while preserving stage reports and the REST response.
 - Added bounded, viewer-opt-in browser frames for trusted GUI clients while the agent browser is active.
 - Bundled the SHS-Agent portrait with an off switch; added file moves, conflict-checked artifact history, keyboard navigation, visible focus and reduced-motion support.
-- Added dry-run and opt-in code-signing / installer verification configuration for Windows and macOS. No installer was built, signed, distributed or certified.
-- Added local Chromium and fixture coverage; desktop OS, live-provider, screen-reader and production-signing acceptance remain open.
+- Added per-turn provider, model and thinking overrides, interactive pipeline approvals, optional terminal reconnection, folder moves, binary versions and revocable 15-minute read-only snapshot links.
+- Added chat search and keyboard actions, nine activity animations, live screencast controls, native Obscura discovery and a pinned downloader. The provider matrix uses loopback fixtures unless explicitly run live.
+- Added optional Qt WebEngine, unsigned native installer targets and opt-in signing configurations for Windows and macOS. No Windows or macOS installer was built or signed.
+- Fixed test isolation for browser discovery, Git repository detection and nested pytest configuration. A controlled clock replaces a 50 ms scheduling assumption in the rate-limiter test.
 
 ### Native Responses API and speed improvements
 

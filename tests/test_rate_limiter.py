@@ -49,13 +49,22 @@ class TestRollingWindow:
         assert lim.wait_seconds() == 0.0
         assert asyncio.run(lim.acquire()) == 0.0
 
-    def test_acquire_returns_wait_and_records(self):
-        lim = RollingWindowRateLimiter("x", rpm=1, window_s=0.05)
-        w0 = asyncio.run(lim.acquire())
-        assert w0 == 0.0
-        # Second acquire must wait ~window (0.05s) — tiny for test speed
-        w1 = asyncio.run(lim.acquire())
-        assert w1 > 0.0
+    async def test_acquire_returns_wait_and_records(self, monkeypatch):
+        from types import SimpleNamespace
+
+        now = 1000.0
+
+        async def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        monkeypatch.setattr('app.llm.rate_limiter.time', SimpleNamespace(monotonic=lambda: now))
+        monkeypatch.setattr('app.llm.rate_limiter.asyncio', SimpleNamespace(sleep=advance))
+        lim = RollingWindowRateLimiter("x", rpm=1, window_s=2.0)
+        assert await lim.acquire() == 0.0
+        assert await lim.acquire() == 2.0
+        assert now == 1002.0
+        assert lim.wait_seconds() == 2.0
 
     def test_on_rate_limit_response_extends_window(self):
         lim = RollingWindowRateLimiter("x", rpm=2, window_s=60.0)

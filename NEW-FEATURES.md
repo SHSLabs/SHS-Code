@@ -2,9 +2,9 @@
 
 **2026-12-31** · [Release notes](RELEASE-NOTES.md) · [Changelog](changelog/CHANGELOG.md)
 
-## Source updates since the packaged build
+## GUI updates in the local rebuild
 
-The sections below describe 4.5.0. In the current source, the GUI can also stream a Chromium screencast with a snapshot fallback, expand or pause the preview, and animate the bundled portrait with nine activity states. Agent includes in-chat search, keyboard message actions and next-turn provider, model and thinking overrides. Pipeline approvals, optional terminal reconnection, binary versions and folder moves are covered in the [GUI guide](docs/GUI_GUIDE.md). See the [test report](TEST-REPORT.md) for source-only benchmarks and remaining gaps; these updates are not in the preserved binaries.
+The GUI can stream a browser screencast with a snapshot fallback, expand or pause the preview, and animate the bundled portrait with nine activity states. Agent includes in-chat search, keyboard message actions and next-turn provider, model and thinking overrides. Pipeline approvals, optional terminal reconnection, binary versions and folder moves are covered in the [GUI guide](docs/GUI_GUIDE.md). See the [test report](TEST-REPORT.md) for source-only benchmarks and remaining gaps. The earlier binaries and platform kits are preserved separately.
 
 Source also supports expiring [read-only file links](docs/GUI_GUIDE.md#share-a-saved-snapshot), a pinned Obscura runtime, [provider probes](docs/PROVIDERS.md#reproduce-the-provider-matrix), an optional embedded desktop window and unsigned native installer targets. See [build instructions](README.md#build-the-desktop-gui) before packaging.
 
@@ -17,7 +17,7 @@ Source also supports expiring [read-only file links](docs/GUI_GUIDE.md#share-a-s
 
 ## GUI and visual activity
 
-- Opt into periodic viewport frames while the agent browser is active. These are bounded snapshots, not a recording. Obscura needs a compatible configured runtime; local browser checks used Chromium.
+- Watch or pause live viewport frames while the agent browser is active. This is not a recording. Linux checks used Chromium and the separately configured native Obscura runtime.
 - Show or hide the bundled SHS-Agent portrait. Navigate panels by keyboard with visible focus, reduced-motion support and a compact layout on narrow screens.
 - Review changes before a repository's first commit, see individual QA failures and GitHub errors, and use the Help legend to interpret additions and removals in a diff.
 

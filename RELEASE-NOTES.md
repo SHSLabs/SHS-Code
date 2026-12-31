@@ -1,12 +1,12 @@
 # SHS-Code 4.5.0 — local builds
 
-**2026-12-31 · Slices 15–16 · Local builds only**
+**2026-12-31 · Local rebuild after `f748737` · Not published**
 
-This release adds named provider profiles, native Responses streaming, a persistent Linux terminal and live multi-agent role previews. The workspace now keeps up to 20 text snapshots per path and checks for conflicts before applying changes. Session resume, first-commit diffs, QA reporting and narrow-screen navigation have also been fixed. See [New features](NEW-FEATURES.md) and the [changelog](changelog/CHANGELOG.md).
+This rebuild includes per-turn provider overrides, native Responses streaming, terminal reconnection and interactive pipeline approvals. Workspace supports up to 20 text or binary snapshots per path, guarded folder moves and revocable read-only links. See [New features](NEW-FEATURES.md) and the [changelog](changelog/CHANGELOG.md).
 
 ## Local artifacts
 
-Look in `release/` for the versioned files below. From that directory, run `sha256sum -c SHA256SUMS-4.5.0` on Linux before using them. The manifest covers this build only, not prior releases or the separate Android guest.
+Use `release/final-4.5.0/` for the rebuild. From that directory, run `sha256sum -c SHA256SUMS-4.5.0` on Linux. Its manifest excludes the separately pinned Android guest and the earlier builds preserved one directory up. The filenames and versions overlap; use the manifest in the same directory as the files.
 
 | File | Purpose |
 | --- | --- |
@@ -14,14 +14,12 @@ Look in `release/` for the versioned files below. From that directory, run `sha2
 | `shscode-4.5.0-py3-none-any.whl` | Python package for Python 3.11+ with dependencies installed separately by pip |
 | `shscode-android-arm64-4.5.0-debug.apk` | Android ARM64 debug app |
 | `shscode-android-arm64-4.5.0-androidTest.apk` | Android instrumentation tests for the debug app |
-| `shscode-gui-windows-4.5.0-build-kit.zip` | Windows GUI sources, PowerShell wrapper and Inno Setup configuration |
-| `shscode-gui-macos-4.5.0-build-kit.zip` | macOS GUI sources, shell wrapper and package signing configuration |
 
-Slice 16 rebuilt only the Linux GUI. The wheel, Android APKs and both build kits remain unchanged from Slice 15 and predate the Astra routing fix. On those builds, select Responses explicitly and use a supported non-default thinking level for Astra.
+The earlier Windows and macOS source kits in `release/` predate the Astra routing fix and the new installer options. Use the current checkout for new builds on those platforms.
 
 ## Linux desktop
 
-`shscode-gui-linux-4.5.0` (92,680,624 bytes) · SHA-256 `a452ca1fecbbc9be7c7aa4f4ad9de386b2965419a00c13b2b37a715068ed75ec`
+`shscode-gui-linux-4.5.0` (92,702,984 bytes) · SHA-256 `88f663989cb046e38515634a76fccb62996f18cb36c7800b94de212ceaaa21be`
 
 From a trusted project directory, run the Linux x86-64 executable by path. It serves the GUI on `127.0.0.1:8765` and opens the default browser, not an embedded WebView. For headless use, add `--no-browser` and open `http://127.0.0.1:8765/gui` manually. Use `--port` to choose another port. Stop the host with Ctrl+C. Keep it on loopback: by default the terminal runs with your permissions and no server API key is set.
 

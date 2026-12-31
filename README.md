@@ -177,14 +177,14 @@ Most chat assistants *answer*. SHS-Code **executes**.
 ## What's new in 4.5.0
 
 - **Provider profiles:** switch providers and models, adjust thinking and token limits, and use CLI task overrides without replacing the saved default.
-- **Workspace:** move files to existing directories, compare changes and restore text snapshots with conflict checks. History keeps up to 20 versions per path.
+- **Workspace:** move files and folders, compare changes and restore text or binary snapshots with conflict checks. History keeps up to 20 versions per path, up to 4 MiB each.
 - **Agent and pipeline:** watch role output arrive, review QA feedback and open a debug draft without sending it. The Linux terminal keeps its working directory and environment between commands.
 - **Visual activity:** opt into browser frames while the agent is browsing. Toggle the bundled SHS-Agent portrait, use keyboard navigation or enable reduced motion.
 - **GUI fixes:** resume sessions in Agent, review staged changes before the first commit and see individual QA failures and GitHub errors.
 
-### Source GUI updates after the packaged build
+### GUI updates in the local rebuild
 
-The current source adds per-turn provider/model/thinking overrides, interactive pipeline approvals, opt-in terminal reconnection, folder moves and binary snapshots. In Agent, use Ctrl/Cmd+F to find messages, Shift+F10 for message actions and **Expand** to follow the browser screencast. **Live preview** and **Show activity character** are independent preferences. See the [GUI guide](docs/GUI_GUIDE.md) for behavior and limits. The existing release files have not been rebuilt with these changes.
+Override the provider, model and thinking level for one turn, approve pipeline actions interactively or opt into two-minute terminal reconnection. In Agent, use Ctrl/Cmd+F to find messages, Shift+F10 for message actions and **Expand** to follow the browser screencast. **Live preview** and **Show activity character** are independent preferences. See the [GUI guide](docs/GUI_GUIDE.md) for behavior and limits.
 
 **Share snapshot** gives a recipient a read-only, revocable copy of a saved file for 15 minutes. It requires server authentication and HTTPS or loopback; see the [sharing guide](docs/GUI_GUIDE.md#share-a-saved-snapshot). The [GUI guide](docs/GUI_GUIDE.md) also covers the pinned Obscura download and how to disable fallback. Run `python -m scripts.provider_matrix` for a loopback test or see [explicit live checks](docs/PROVIDERS.md#reproduce-the-provider-matrix).
 
@@ -210,7 +210,7 @@ python -m pip install '.[desktop]'
 python desktop/build.py --target gui
 ```
 
-Run `./release/shscode-gui-linux-4.5.0` on Linux x86-64. The launcher opens the system browser at `http://127.0.0.1:8765/gui`; use `--no-browser` for manual access or `--port 8766` if busy. Start in a trusted project directory. The terminal runs with your permissions. Browser automation separately requires a compatible browser, e.g. `python -m playwright install chromium` in the build environment.
+The build command writes `./release/shscode-gui-linux-4.5.0` on Linux x86-64; use a clean checkout if you have an earlier build there. To run the preserved local rebuild instead, use `./release/final-4.5.0/shscode-gui-linux-4.5.0`. The launcher opens the system browser at `http://127.0.0.1:8765/gui`; use `--no-browser` for manual access or `--port 8766` if busy. Start in a trusted project directory. The terminal runs with your permissions. Browser automation separately requires a compatible browser, e.g. `python -m playwright install chromium` in the build environment.
 
 **Current source:** for a Qt WebEngine window, install `python -m pip install '.[desktop,embedded]'` in the build environment and run `python -m desktop.launcher --embedded` as a regular desktop user. This serves the same local GUI on `127.0.0.1`; closing the window stops the server. Missing Qt imports or a missing Linux display select the external-browser path. Without `--embedded`, the default is unchanged.
 
@@ -1911,15 +1911,16 @@ confirmation_threshold = "medium"   # "never" | "low" | "medium" | "high"
 
 # 👨‍💻 Development
 
-**Requirements:** Python `>=3.11`, pytest.
+**Requirements:** Python `>=3.11` and the test dependencies below. The default suite already includes `tests/v4/`. The Android bridge tests run separately on the host. For the two native browser cases set `TEST_OBSCURA_EXECUTABLE` as described in the [GUI guide](docs/GUI_GUIDE.md).
 
 ```bash
 git clone https://github.com/shslab-org/shs-code
 cd shs-code
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[all]"
-python3 -m pytest tests/    -q -o addopts="" -p no:cacheprovider
-python3 -m pytest tests/v4/ -q -o addopts="" -p no:cacheprovider
+pip install -e '.[test]' httpx playwright pyte
+python3 -m playwright install chromium
+python3 -m pytest -rs
+python3 -m pytest -n 0 -rs android/runtime/test_mobile.py
 ```
 
 ## 📁 Layout
@@ -1936,8 +1937,8 @@ app/v4/             v4 subsystems
 app/server/         FastAPI + GUI
 app/team103/        multi-agent scheduler
 
-tests/              42 files
-tests/v4/           5 files
+tests/              default pytest suite, including tests/v4/
+android/runtime/    Android bridge, host tests and package verification
 
 docs/               documentation
 providers/          registry samples

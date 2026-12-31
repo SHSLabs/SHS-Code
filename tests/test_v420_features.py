@@ -158,6 +158,7 @@ def diff_client(monkeypatch, git_repo):
 
 class TestWorkspaceDiffEndpoint:
     def test_not_a_repo(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
         monkeypatch.chdir(tmp_path)
         from fastapi.testclient import TestClient
         from app.server import main as srv

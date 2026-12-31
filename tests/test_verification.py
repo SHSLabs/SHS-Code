@@ -12,7 +12,7 @@ from app.recovery import (
 
 @pytest.fixture
 def py_project(tmp_path):
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "vtest"\n')
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "vtest"\n[tool.pytest.ini_options]\n')
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "__init__.py").write_text("")
     (tmp_path / "pkg" / "core.py").write_text("def add(a, b):\n    return a + b\n")

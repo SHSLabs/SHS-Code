@@ -1,8 +1,15 @@
 # SHS-Code Transformation Checklist
 
-## Current source after `07631d9` (2026-12-31)
+## Current local verification (2026-12-31)
 
-**15 requirements: 4 WORKS (1, 6, 10, 11), 11 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** WORKS means the named behavior was exercised on the indicated host, not that every integration or package is certified. See the [current matrix](#current-requirement-matrix) and [test report](TEST-REPORT.md). Earlier slice totals are historical.
+**15 requirements: 5 WORKS (1, 6, 7, 10, 11), 10 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** These are requirement-level counts, not a claim that every integration is verified. See the [current matrix](#current-requirement-matrix) and [test report](TEST-REPORT.md). Earlier totals and measurements are historical.
+
+- [x] **Native browser:** the pinned Linux Obscura pair passed local automation and live frame checks without Chromium fallback.
+- [ ] **Still open:** broad live-provider testing, device acceptance, Windows and macOS execution, production signing, collaborative editing, assistive technology, portrait rights and cross-platform performance budgets.
+
+## Earlier source checks after `07631d9` (2026-12-31)
+
+At this point the assessment was 4 WORKS and 11 PARTIAL, before native Obscura verification.
 
 - [x] **Character and UX on Linux Chromium:** nine activity animations, reduced motion, off switch, approval and cancellation states, message actions, draft confirmation, in-chat search and keyboard navigation. This verifies presentation, not image redistribution rights.
 - [x] **Live visual stream on Linux Chromium:** a changing local page, enlarged view, pause, tab switch, resume and shutdown. Viewers who pause no longer receive explicit screenshot events either. Snapshot fallback and isolation have fixture coverage.
@@ -40,25 +47,25 @@
 
 ## Current requirement matrix
 
-The 15 rows below supersede the historical assessments. Linux Chromium evidence applies to the web GUI served from source. A tested local feature does not establish cross-platform parity.
+The 15 rows below supersede the historical assessments. WORKS is scoped to the named behavior on Linux, not universal compatibility. PARTIAL means there is working evidence but part of the requirement remains open. Source tests, package smoke checks and earlier live runs are distinguished in the [test report](TEST-REPORT.md).
 
 | # | Status | Requirement and current evidence | Remaining boundary |
 |---|---|---|---|
 | 1 | WORKS | Preservation: existing SHS-Code identity, entry points, agent loop, journal and server remain in place. See `tests/test_entry_points.py`, `tests/test_v440_identity.py` and the host regression run. | Local preservation evidence, not certification of external services. |
-| 2 | PARTIAL | Agent GUI: persistent WebSocket PTY and streaming planning/review/debug (`tests/test_gui_slice9.py`), token-delta previews for built-in roles (`tests/test_pipeline_slice12.py`), explorer, editor, Git, context and approvals. | Linux PTY only; no Windows PTY, reconnect persistence, live vendor runs or interactive pipeline approvals. Fixture-backed role streams, not provider/platform certification. |
-| 3 | PARTIAL | Provider registry, masked credentials, models, thinking and token settings, GUI edits/switches, CLI task overrides, and native Responses/Chat endpoint handling (`tests/test_provider_management.py`, `tests/test_chat_regressions.py`, `tests/test_responses_slice10.py`). | No live vendor matrix or GUI per-turn profile override; configured limits are not measured usage, and arbitrary compatible providers may not implement Responses. |
-| 4 | PARTIAL | Project selection, journal-linked tasks, artifact previews, conflict-checked editing, retained text snapshots and guarded file moves (`tests/test_gui_slice12.py`). | Text-only, server-local journal history capped at 20 per path; move supports files into existing same-filesystem directories only. No multi-user sharing or verified research-product parity. |
-| 5 | PARTIAL | Browser actions and screenshots plus viewer-opt-in continuous Chromium viewport frames while the agent browser is active (`tests/test_frames_slice12.py`). | Bounded JPEG snapshots at intervals, not a video recording; verified on local Chromium/Linux only. No all-platform live visual run. |
-| 6 | PARTIAL | Activity-driven bundled SHS-Agent portrait, persistent off switch, offline SVG fallback and reduced-motion handling (`tests/test_gui_slice12.py`). | Local asset only; no claim of animation beyond state-based pulse or independent asset redistribution review. |
-| 7 | PARTIAL | Obscura is the configured preference. An explicit executable or compatible WebSocket can be supplied; unconfigured fallback to Playwright was exercised. | No actual Obscura runtime verified. Chromium is not Obscura. |
+| 2 | PARTIAL | Agent GUI: editor, Git, context, role streams, interactive pipeline approvals and Stop. Linux terminal reload and bounded replay with opt-in two-minute reconnection (`tests/test_gui_turns.py`, `tests/test_terminal_reconnect.py`). | Pipeline uses fixture replies. Windows PTY adapter tested with a mock, not a Windows shell. No live multi-role acceptance run. |
+| 3 | PARTIAL | Saved profiles, masked credentials, CLI and per-turn GUI overrides, isolation between concurrent sessions and reset on the next turn. Loopback Chat and Responses matrix (`tests/test_provider_matrix.py`, `tests/test_gui_turns.py`). | Earlier live checks used one proxy, not multiple independent vendors. Configured context limits are not measured model capacity. |
+| 4 | PARTIAL | Project tasks and previews, conflict checks, file and folder moves, text and binary versions, expiring snapshot links and revocation in a second browser context (`tests/test_workspace_artifacts.py`). | Up to 20 versions per path, 4 MiB each. Links are read-only, in memory for at most 15 minutes; no accounts or collaborative editing. No research-product parity claim. |
+| 5 | PARTIAL | Live screencast, expand, pause, resume, tab change, viewer isolation and snapshot fallback (`tests/test_browser_runtime.py`, `tests/test_frames_slice12.py`). | Local pages and fixture agents on Linux, not an all-platform live agent run or a recording. |
+| 6 | WORKS | Bundled activity portrait with nine animations, off switch, reduced motion and SVG fallback (`tests/test_gui_turns.py`, `tests/test_gui_slice12.py`). | Linux Chromium presentation only. Some transitions use injected events; no independent rights review. |
+| 7 | WORKS | Preferred native Obscura v0.3.0 on Linux x86-64, pinned executable pair, fallback disabled: navigation, typing, click, text, screenshot, changing screencast, tabs and shutdown (`tests/test_obscura.py`). | Requires a separate runtime. Tested with in-memory content, not arbitrary sites or other operating systems. Chromium fallback is not counted as Obscura. |
 | 8 | PARTIAL | Native Compose/service and Python bridge: live selection, session, approval, terminal and activity paths (`android/runtime/probe.py`, `RuntimeTest.kt`). | No connected Android device or emulator; lifecycle, layout and OS behavior remain unverified. |
 | 9 | PARTIAL | Linux desktop host serves the GUI on loopback; macOS and Windows companion sources and build targets remain. | Browser-hosted GUI, not a verified embedded WebView. No Windows or macOS runtime proof. |
-| 10 | PARTIAL | Browser tests cover keyboard panel navigation/focus, visible focus, reduced motion, file drag-moves with conflict checks, versions, attachments, 390 px layout and existing chat actions (`tests/test_gui_slice12.py`, earlier GUI tests). | No full screen-reader, touch, OS shortcut or cross-browser matrix. Drop targets are existing directories; files, not folders, are moved. |
+| 10 | WORKS | Linux Chromium: chat actions and search, keyboard menus and focus, draft protection, reduced motion, file and folder moves, versions, attachments and narrow layout (`tests/test_gui_turns.py`, `tests/test_workspace_artifacts.py`, `tests/test_gui_slice12.py`). | Not a screen-reader, touch, OS shortcut or cross-browser certification. |
 | 11 | WORKS | Independent CLI: provider/task overrides, `/thinking`, `/workspace`, `/visual`, `/permissions` and 60 command/alias dispatch paths through the host bridge. | Status/help paths do not prove all external or destructive operations. |
-| 12 | PARTIAL | Browser fallback now uses one driver. Workspace overview reuses verified artifact paths per request and stops scanning when possible. Slice 10 adds pooled HTTP sessions, warm context estimates, bounded read-only tool fan-out and safer compaction boundaries (`scripts/slice10_bench.py`). | Local measurements only; no recorded universal speedup, latency, battery or memory budget across platforms. |
+| 12 | PARTIAL | Browser fallback reuses one driver. Workspace overview reuses verified paths per request. `scripts/slice10_bench.py` measures context caching, grouped reads, connection reuse and screencast capture. | Earlier local measurements only. No universal speedup or cross-platform latency, memory or battery budget. |
 | 13 | PARTIAL | Existing Linux/Android build paths plus dry-run and opt-in Windows/macOS native signing command configuration (`tests/test_desktop_packaging.py`). | No installer built, signed, notarized or installed in this slice. Target OS and valid developer certificates are required; Linux signing is not configured. |
 | 14 | PARTIAL | Repository research, architecture plan and local comparison evidence are preserved below. | No new authoritative product research; inspiration is not parity. |
-| 15 | PARTIAL | Local CLI/provider, protocol, continuous-frame, token-delta, workspace, accessibility and packaging-configuration fixtures. | No combined live-vendor, Obscura, native-device, assistive-technology or production-installer acceptance run; no cross-platform performance certification. |
+| 15 | PARTIAL | Source and bridge suites, local provider fixtures, native Obscura and Chromium checks, package validation and earlier single-proxy evidence. | No combined live-vendor, native-device, assistive-technology or production-installer acceptance run; no cross-platform performance certification. |
 
 ### Slice 10 — verified implementation checks (subchecks, not additional requirements)
 

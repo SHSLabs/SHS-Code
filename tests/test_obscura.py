@@ -52,9 +52,14 @@ def test_discovery_ignores_unrelated_obscura(tmp_path, monkeypatch):
     suffix = '.exe' if os.name == 'nt' else ''
     executable = tmp_path / ('obscura' + suffix)
     executable.touch(mode=0o755)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    monkeypatch.chdir(workspace)
     assert _obscura_on_path() is None
     (tmp_path / ('obscura-worker' + suffix)).touch(mode=0o755)
     assert _obscura_on_path() == str(executable)
+    monkeypatch.chdir(tmp_path)
+    assert _obscura_on_path() is None
 
 
 @pytest.mark.parametrize('invalid', [True, False])
