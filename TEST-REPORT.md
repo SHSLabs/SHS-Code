@@ -1,3 +1,13 @@
+# Live Astra native Responses — PASS on retry (2026-12-31 UTC)
+
+Ran the source CLI at `697ab25` twice with separate, empty workspaces and fresh homes. The task was to write `intervals.py` implementing `merge_intervals` for a one-pass iterable of closed integer intervals. Both runs used `api_mode: responses` and the local proxy’s only advertised alias, `claude-sonnet-4-5`, configured for `openai/responses/gpt-6.3-astra`. The trace verifies the native API path to that proxy, not independent upstream model identity.
+
+- **First attempt:** The editor created the file at step 4. Eight streams completed, but the ninth returned `Upstream HTTP/2 stream failed` after HTTP 200. The CLI reported the provider error and exited 1.
+- **Fresh retry:** All 17 requests were `POST /v1/responses` with HTTP 200: one JSON response and 16 streams ending in `response.completed`. Subsequent requests included tool outputs. The editor created the file at step 5, and the CLI finished at step 16 (`final_answer`, exit 0). No Chat Completions requests were observed.
+- **Independent verification:** Both unmodified files matched a reference based on half-unit coverage for all **54,241** ordered sequences of 0–4 valid intervals with endpoints in `[-2, 2]`, supplied as iterators. This covers nested intervals, shared endpoints, one-unit gaps and isolated points. Both also preserved mutable inputs, handled endpoints of ±10¹⁰⁰ and raised `ValueError` for all three reversed-interval cases. Each implementation sorts a copy and scans it once, meeting the O(n log n) requirement.
+
+No SHS-Code defect was identified. No application or proxy changes were needed.
+
 # Slice 18 — final verification (2026-12-31 UTC)
 
 Linux x86-64, Python 3.12.3, source baseline `acc0e44` (Slice 17). The existing packages were not rebuilt. The full suite exercises source, not the contents of those packages.
