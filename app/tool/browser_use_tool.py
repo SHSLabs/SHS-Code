@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import os
+import secrets
 import shutil
+import tempfile
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Optional
@@ -17,10 +20,17 @@ def _obscura_on_path() -> str | None:
     for directory in os.get_exec_path():
         if not os.path.isabs(directory) or Path(directory).resolve().is_relative_to(Path.cwd()):
             continue
-        for name in ('obscura-browser', 'obscura'):
+        for name in ('obscura', 'obscura-browser'):
             executable = shutil.which(os.path.join(directory, name))
-            if executable:
-                return executable
+            if not executable:
+                continue
+            path = Path(executable).resolve()
+            if path.is_relative_to(Path.cwd()):
+                continue
+            # The unrelated PyPI encryption utility is also named obscura.
+            if name == 'obscura' and not path.with_name('obscura-worker' + path.suffix).is_file():
+                continue
+            return executable
     return None
 
 
@@ -63,6 +73,51 @@ class BrowserUseTool(BaseTool):
         self._provider = ""
         self._provider_requested = ""
         self._tabs: list[Any] = []
+        self._obscura: asyncio.subprocess.Process | None = None
+        self._obscura_home: tempfile.TemporaryDirectory | None = None
+
+    async def _start_obscura(self, executable: str, chromium: Any) -> Any:
+        token = secrets.token_hex(32)
+        env = {key: os.environ[key] for key in ('PATH', 'SYSTEMROOT', 'WINDIR', 'TMP', 'TEMP', 'TMPDIR')
+               if key in os.environ}
+        self._obscura_home = tempfile.TemporaryDirectory(prefix='obscura-')
+        directory = self._obscura_home.name
+        ready = Path(directory) / 'ready.json'
+        self._obscura = await asyncio.create_subprocess_exec(
+            executable, 'serve', '--host', '127.0.0.1', '--port', '0', '--ready-file', str(ready),
+            cwd=directory, env={**env, 'HOME': directory, 'OBSCURA_CDP_TOKEN': token},
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        async with asyncio.timeout(10):
+            while not ready.exists():
+                if self._obscura.returncode is not None:
+                    raise RuntimeError('Obscura exited before publishing its CDP endpoint.')
+                await asyncio.sleep(0.05)
+        address = json.loads(ready.read_text(encoding='utf-8'))
+        port = address.get('port')
+        if (address.get('pid') != self._obscura.pid or address.get('host') != '127.0.0.1'
+                or type(port) is not int or not 0 < port < 65536):
+            raise ValueError('Invalid Obscura endpoint.')
+        return await chromium.connect_over_cdp(
+            f'ws://127.0.0.1:{port}/devtools/browser', timeout=10000,
+            headers={'Authorization': f'Bearer {token}'},
+        )
+
+    async def _stop_obscura(self) -> None:
+        process, self._obscura = self._obscura, None
+        if process and process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), 3)
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+        if self._obscura_home:
+            self._obscura_home.cleanup()
+            self._obscura_home = None
 
     def _settings(self) -> dict[str, Any]:
         try:
@@ -134,6 +189,9 @@ class BrowserUseTool(BaseTool):
                 connect = chromium.connect_over_cdp if cdp else chromium.connect
                 self._browser = await connect(remote or cdp, timeout=60000)
                 transport = 'cdp' if cdp else 'playwright-ws'
+            elif executable and Path(executable).name.lower() in ('obscura', 'obscura.exe'):
+                self._browser = await self._start_obscura(str(Path(executable).absolute()), chromium)
+                transport = 'obscura-cdp'
             else:
                 self._browser = await chromium.launch(executable_path=executable,
                                                       headless=bool(settings.get('headless', True)),
@@ -154,6 +212,7 @@ class BrowserUseTool(BaseTool):
                 if self._browser is not None:
                     await self._browser.close()
                     self._browser = None
+                await self._stop_obscura()
                 reason = ('runtime not found' if isinstance(exc, FileNotFoundError) else
                           'invalid configuration' if isinstance(exc, ValueError) else 'startup failed')
                 transport = await launch(fallback)
@@ -336,6 +395,7 @@ class BrowserUseTool(BaseTool):
                     await getattr(resource, method)()
                 except Exception:
                     pass
+        await self._stop_obscura()
         self._tabs.clear()
         self._browser = None
         self._page = None

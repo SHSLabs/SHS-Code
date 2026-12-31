@@ -138,7 +138,10 @@ def test_paused_preview_survives_reload_and_rejects_late_images(page):
     expect(page.locator('#browser-image')).to_be_hidden()
 
 
-def test_live_chromium_screencast_pause_resume_and_switch_tabs(page, monkeypatch):
+@pytest.mark.parametrize('native', [False, pytest.param(True, marks=pytest.mark.skipif(
+    not os.getenv('TEST_OBSCURA_EXECUTABLE'), reason='Set TEST_OBSCURA_EXECUTABLE for native CDP'))],
+    ids=['chromium-fallback', 'obscura'])
+def test_live_chromium_screencast_pause_resume_and_switch_tabs(page, monkeypatch, native):
     from playwright.sync_api import expect
 
     from app.agent.shscode import SHSCode
@@ -150,6 +153,9 @@ def test_live_chromium_screencast_pause_resume_and_switch_tabs(page, monkeypatch
     for name in ('OBSCURA_WS', 'OBSCURA_CDP', 'OBSCURA_EXECUTABLE', 'PLAYWRIGHT_WS'):
         monkeypatch.delenv('SHSCODE_' + name, raising=False)
     monkeypatch.setattr('app.tool.browser_use_tool._obscura_on_path', lambda: None)
+    if native:
+        monkeypatch.setenv('SHSCODE_BROWSER_FALLBACK', 'none')
+        monkeypatch.setenv('SHSCODE_OBSCURA_EXECUTABLE', os.environ['TEST_OBSCURA_EXECUTABLE'])
 
     async def run(self, prompt):
         tool = self.tools.get('browser_use')
@@ -176,7 +182,7 @@ def test_live_chromium_screencast_pause_resume_and_switch_tabs(page, monkeypatch
     page.fill('#chat-input', 'Local fixture')
     page.click('#agent-send-btn')
     try:
-        expect(page.locator('#browser-runtime')).to_contain_text('runtime not found')
+        expect(page.locator('#browser-runtime')).to_contain_text('obscura-cdp' if native else 'runtime not found')
         expect(page.locator('#browser-stream')).to_have_text('Screencast')
         page.wait_for_function('window.images.size >= 5')
         page.click('#browser-expand')

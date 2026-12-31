@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Shared snapshot · SHS Code</title>
+<style>
+  :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+  main { max-width: 56rem; margin: 3rem auto; padding: 0 1rem; overflow-wrap: anywhere; }
+  h1 { font-size: 1.4rem; }
+  pre { white-space: pre-wrap; border-top: 1px solid GrayText; padding-top: 1rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>SHS Code · Read-only snapshot</header>
+  <h1 id="name">Shared file</h1>
+  <p role="status" id="status">Opening snapshot…</p>
+  <a id="download" hidden>Download snapshot</a>
+  <pre id="preview"></pre>
+</main>
+<script>
+async function view() {
+  const token = location.hash.slice(1);
+  history.replaceState(null, '', location.pathname);
+  const status = document.getElementById('status');
+  try {
+    const response = await fetch('/workspace/shared', {
+      headers: {'X-Snapshot-Token': token}, credentials: 'omit', cache: 'no-store', redirect: 'error'
+    });
+    if (!response.ok) { status.textContent = 'Link unavailable, revoked or expired.'; return; }
+    const data = await response.json();
+    document.getElementById('name').textContent = data.path;
+    status.textContent = `${data.size} bytes · ${data.truncated ? 'Partial preview' : 'Saved copy'} · Treat downloads as untrusted.`;
+    document.getElementById('preview').textContent = data.content;
+    const link = document.getElementById('download');
+    const bytes = Uint8Array.from(atob(data.bytes), c => c.charCodeAt(0));
+    link.href = URL.createObjectURL(new Blob([bytes], {type:'application/octet-stream'}));
+    link.download = 'snapshot.bin';
+    link.hidden = false;
+  } catch { status.textContent = 'Unable to open snapshot.'; }
+}
+view();
+</script>
+</body>
+</html>

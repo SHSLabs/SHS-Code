@@ -1,5 +1,5 @@
 # Build on the target OS with `python -m pip install '.[desktop]'`.
-# The GUI launcher opens /gui in the system browser.
+# Install '.[desktop,embedded]' before building to include the optional Qt window.
 [linux]
 archive = "gztar"
 executable = "SHSCode"

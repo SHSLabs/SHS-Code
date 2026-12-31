@@ -66,6 +66,7 @@ def test_unsigned_build_rejects_cross_compilation(monkeypatch):
 
 def test_launcher_requires_its_own_server_to_start():
     from unittest.mock import Mock
+
     from desktop.launcher import _wait_for_server
 
     thread = Mock()
@@ -140,3 +141,77 @@ def test_only_verified_installers_leave_staging(valid, monkeypatch, tmp_path):
         with pytest.raises(subprocess.CalledProcessError):
             packaging.main(["--signed-installer"])
         assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("system", "tool", "suffix"), [
+    ("linux", "dpkg-deb", ".deb"), ("macos", "productbuild", ".pkg"), ("windows", "ISCC", "-setup"),
+])
+def test_unsigned_installers_have_distinct_names(system, tool, suffix, tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("dry run executed"))
+    assert packaging.main(["--installer", "--platform", system, "--dry-run"]) == 0
+    installer, commands = packaging.installer_commands(system, "1.2.3", tmp_path, dry_run=True, signed=False)
+    assert "-unsigned" + suffix in installer.name
+    assert commands[1][0] == tool
+    assert "SHSCODE_" not in str(commands)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(not sys.platform.startswith('linux') or not shutil.which('dpkg-deb'),
+                    reason='Linux Debian tooling required')
+def test_deb_installer_layout(tmp_path, monkeypatch):
+    run = subprocess.run
+
+    def build(command, **kwargs):
+        if command[:3] != [sys.executable, "-m", "PyInstaller"]:
+            return run(command, **kwargs)
+        assert "--onedir" in command
+        directory = Path(command[command.index("--distpath") + 1]) / "SHSCode"
+        directory.mkdir()
+        (directory / "SHSCode").write_bytes(b"fixture")
+        (directory / "SHSCode").chmod(0o755)
+
+    monkeypatch.setattr(subprocess, "run", build)
+    assert packaging.main(["--installer", "--installer-dir", str(tmp_path)]) == 0
+    deb, = tmp_path.glob("*.deb")
+    assert subprocess.check_output(["dpkg-deb", "-f", deb, "Version"], text=True).strip() == packaging.VERSION
+    root = tmp_path / "root"
+    run(["dpkg-deb", "-x", deb, root], check=True)
+    assert (root / "usr/bin/shscode-gui").read_bytes() == b"fixture"
+    assert "Exec=shscode-gui --embedded" in (root / "usr/share/applications/shscode-gui.desktop").read_text()
+
+
+@pytest.mark.parametrize("extra", [["--host", "0.0.0.0"], ["--no-browser"]])
+def test_embedded_requires_local_window(extra):
+    from desktop import launcher
+
+    with pytest.raises(SystemExit, match='2'):
+        launcher.main(["--embedded", *extra])
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_embedded_shutdown_and_fallback(available, monkeypatch):
+    from unittest.mock import Mock
+
+    import uvicorn
+
+    from desktop import launcher
+
+    server = Mock(started=True, should_exit=False)
+    server.servers = [Mock(sockets=[Mock(getsockname=lambda: ('127.0.0.1', 12345))])]
+    thread = Mock()
+    monkeypatch.setattr(uvicorn, "Server", lambda config: server)
+    monkeypatch.setattr(launcher, "threading", Mock(Thread=Mock(return_value=thread)))
+    monkeypatch.setattr(launcher, "signal", Mock())
+    window = Mock(return_value=available)
+    browser = Mock()
+    monkeypatch.setattr(launcher, "_embedded_window", window)
+    monkeypatch.setattr(launcher.webbrowser, "open", browser)
+    launcher.main(["--embedded", "--port", "0"])
+    url = "http://127.0.0.1:12345/gui"
+    window.assert_called_once_with(url, server, thread)
+    if available:
+        browser.assert_not_called()
+    else:
+        browser.assert_called_once_with(url)
+    assert server.should_exit
+    thread.join.assert_called()

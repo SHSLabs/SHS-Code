@@ -122,7 +122,7 @@ The workspace layer should treat a project as a bounded resource with:
 - export/import boundaries;
 - optional collaboration presence and comments.
 
-Collaboration is a later capability, not an assumption. Start with single-user correctness and explicit artifact provenance. Add multi-user presence, locks or merge support only after the session/run model can distinguish actors and permissions.
+The first sharing boundary is a single revision-checked snapshot. Authenticated owners create, list and revoke links. The recipient page exchanges a random URL fragment for one immutable file using a dedicated header. Only the digest indexes the process-local copy; the token never becomes a workspace API key. Recipients cannot follow the source path, view later revisions or manage links. The bound is 16 × 4 MiB for 15 minutes per process. Add presence, locks or merge support only after the session/run model can distinguish actors and permissions.
 
 ### 3.5 Visual agent and browser adapter
 
@@ -137,7 +137,7 @@ BrowserProvider
 └── cleanup / isolation / capability report
 ```
 
-The visual surface consumes browser activity events and artifacts. It must support a text/activity-only fallback, because Android, remote browser, headless server and unsupported platforms may not have an embeddable live viewport. Any future Obscura adapter must pass the same contract and must not silently replace the verified Chromium path.
+The visual surface consumes browser activity events and artifacts. It must support a text/activity-only fallback, because Android, remote browser, headless server and unsupported platforms may not have an embeddable live viewport. The source prefers Obscura. With the pinned executable pair it starts a private authenticated CDP server on loopback and connects through Playwright. It reports selection and fallback separately. The runtime is optional and never downloaded on agent startup; the bundled Chromium path remains independently testable.
 
 ### 3.6 Animated character surface
 

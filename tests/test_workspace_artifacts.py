@@ -1,3 +1,4 @@
+import base64
 import hashlib
 from pathlib import Path
 
@@ -11,6 +12,101 @@ REPORT = fixtures.REPORT
 VERSIONS = '/workspace/versions'
 RESTORE = VERSIONS + '/restore'
 MOVE = '/workspace/move'
+
+
+def test_shares_require_owner_and_isolate_immutable_bytes(client, gui, monkeypatch):
+    path = Path(REPORT)
+    raw = b'\xff\x00\r\n' * 4096
+    path.write_bytes(raw)
+    req = {'path': REPORT, 'revision': hashlib.sha256(raw).hexdigest()}
+    route = '/workspace/shares'
+    assert client.post(route, json=req).status_code == 403
+    monkeypatch.setattr(gui, '_API_KEY', 'owner')
+    owner = {'X-API-Key': 'owner', 'Host': 'localhost'}
+    assert client.post(route, json=req).status_code == 401
+    assert client.post(route, json=req, headers={'X-API-Key': 'owner'}).status_code == 403
+    for invalid in ('../outside', '.git/config', str(path.resolve())):
+        assert client.post(route, json=dict(req, path=invalid), headers=owner).status_code == 400
+    assert client.post(route, json=dict(req, revision='old'), headers=owner).status_code == 409
+    made = client.post(route, json=req, headers=owner)
+    assert made.headers['cache-control'] == 'no-store'
+    share = made.json()
+    path.unlink()
+    viewer = {'X-Snapshot-Token': share['token']}
+    read = '/workspace/shared'
+    assert client.get(read).status_code == 404
+    assert client.get(read, headers={'X-Snapshot-Token': share['id']}).status_code == 404
+    data = client.get(read, headers=viewer)
+    assert data.headers['cache-control'] == 'no-store'
+    assert data.json()['path'] == path.name
+    assert base64.b64decode(data.json()['bytes']) == raw
+    assert client.get(route, headers=viewer).status_code == 401
+    assert client.get('/workspace/files', headers=viewer).status_code == 401
+    assert client.put('/workspace/file', headers=viewer, json=req).status_code == 401
+    assert share['token'] not in client.get(route, headers=owner).text
+    revoke = route + '/' + share['id']
+    assert client.delete(revoke, headers=viewer).status_code == 401
+    assert client.delete(revoke, headers=owner).is_success
+    assert client.get(read, headers=viewer).status_code == 404
+
+
+def test_share_expiration_and_limits(client, gui, monkeypatch):
+    monkeypatch.setattr(gui, '_API_KEY', 'owner')
+    owner = {'X-API-Key': 'owner', 'Host': 'localhost'}
+    route = '/workspace/shares'
+    req = client.get('/workspace/file', params={'path': REPORT}, headers=owner).json()
+    for _ in range(16):
+        result = client.post(route, headers=owner, json=req)
+        assert result.is_success
+    assert client.post(route, headers=owner, json=req).status_code == 409
+    viewer = {'X-Snapshot-Token': result.json()['token']}
+    now = gui.time.time()
+    monkeypatch.setattr(gui.time, 'time', lambda: now + 901)
+    assert client.get('/workspace/shared', headers=viewer).status_code == 404
+    assert not client.get(route, headers=owner).json()['links']
+
+
+def test_share_and_revoke_in_an_independent_browser_context(page, gui, monkeypatch):
+    from playwright.sync_api import expect
+
+    button(page, 'Workspace').click()
+    button(page, 'Shared links').click()
+    expect(page.locator('#share-status')).to_contain_text('SHSCODE_API_KEY')
+    page.keyboard.press('Escape')
+    monkeypatch.setattr(gui, '_API_KEY', 'fixture-owner')
+    page.goto(page.url + '?api_key=fixture-owner')
+    button(page, 'Workspace').click()
+    page.select_option('#ws-project', 'alpha')
+    button(page, 'Artifacts').click()
+    button(page, REPORT).click()
+    button(page, 'Share snapshot').click()
+    Path(REPORT).write_text('<b>new</b>')
+    button(page, 'Create read-only link').click()
+    expect(page.locator('#share-status')).to_contain_text('File changed')
+    page.keyboard.press('Escape')
+    button(page, 'Reload').click()
+    button(page, 'Share snapshot').click()
+    button(page, 'Create read-only link').click()
+    link = page.get_by_label('Read-only link', exact=True)
+    expect(link).to_be_visible()
+    url = link.input_value()
+    assert '#' in url and 'fixture-owner' not in url
+    Path(REPORT).write_text('later')
+    guest = page.context.browser.new_page()
+    guest.goto(url)
+    expect(guest.locator('pre')).to_have_text('<b>new</b>')
+    assert not guest.locator('b').count() and '#' not in guest.url
+    with guest.expect_download() as download:
+        guest.get_by_role('link').click()
+    assert download.value.path().read_bytes() == b'<b>new</b>'
+    page.keyboard.press('Escape')
+    button(page, 'Shared links').click()
+    button(page, 'Revoke').click()
+    expect(page.locator('#share-status')).to_have_text('Link revoked.')
+    guest.goto('about:blank')
+    guest.goto(url)
+    expect(guest.get_by_role('status')).to_contain_text('revoked')
+    guest.close()
 
 
 def test_binary_versions_are_exact_bounded_and_path_scoped(client, gui, monkeypatch):

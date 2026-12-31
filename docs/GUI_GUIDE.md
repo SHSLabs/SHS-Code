@@ -196,6 +196,16 @@ The **Run Progress** card tracks status / step / finish reason / tool calls.
 
 **Live Browser.** The source GUI defaults to **Live preview** on. A trusted session viewer receives a Chromium screencast where supported, or periodic snapshots otherwise. **Expand** enlarges the same stream; **Collapse** or Escape returns it to the panel. Uncheck **Live preview** to freeze the last image and stop receiving viewport images and tool screenshots. Action events still appear and the agent can still use the browser. This is a view, not a recording or a remote-control session. Check the provider and fallback label: Chromium fallback is not Obscura.
 
+**Native Obscura.** From the source checkout with Python 3.11+ and Playwright installed, opt into the [upstream v0.3.0 standard rendering build](https://github.com/h4ckf0r0day/obscura/releases/tag/v0.3.0). The downloader checks a pinned SHA-256 before unpacking the executable pair into a **new** directory. It never runs the download or changes settings. Linux x86-64 was exercised; the other pinned targets are unverified on native hosts.
+
+```sh
+python -I scripts/obscura_download.py "$HOME/obscura-0.3.0"
+export SHSCODE_OBSCURA_EXECUTABLE="$HOME/obscura-0.3.0/obscura"
+TEST_OBSCURA_EXECUTABLE="$SHSCODE_OBSCURA_EXECUTABLE" python -m pytest -n 0 tests/test_obscura.py
+```
+
+Start the GUI from that shell, or put the trusted pair on `PATH` outside the workspace. The default provider starts `obscura` (`obscura.exe` on Windows) on an ephemeral loopback port with a fresh bearer token and a temporary home, then connects via [CDP](https://github.com/h4ckf0r0day/obscura/blob/v0.3.0/docs/Use-with-Playwright.md). This leaves Obscura’s file and private-network restrictions enabled. Do not install the unrelated `obscura` Python package. `SHSCODE_OBSCURA_CDP` selects an existing CDP WebSocket instead; `SHSCODE_OBSCURA_WS` is for Playwright protocol servers, not native Obscura. Configure only one endpoint. Set `SHSCODE_BROWSER_FALLBACK=none` to fail rather than switching to Chromium if startup fails. The native test disables fallback and uses an in-memory page, not an external site.
+
 ### ⬢ Tasks
 Every job the agent has run, with its **true lifecycle status**. Click any task
 to see: its **plan as a visual DAG** — boxes arranged in waves, arrows showing
@@ -235,6 +245,14 @@ Four tabs at the top:
 
 *Why you'll love it:* instead of trusting that "the agent changed 3
 files", you can *see* every line it touched before you commit anything.
+
+#### Share a saved snapshot
+
+Configure `SHSCODE_API_KEY` on the server and use an authenticated GUI. Open a file, save any edits, choose **Share snapshot**, check the entire file for secrets (including bytes beyond the preview), then **Create read-only link**. Copy just the selected link, **not** your authenticated GUI address. No invitation is sent automatically. Use **Workspace → Shared links → Revoke** even if the file has moved or been deleted.
+
+- Anyone who has the link and can reach this server can view the filename, preview and download the exact saved bytes as `snapshot.bin`. The link does not grant workspace or edit access. Changes, moves and deletes do not change the copy. Revocation cannot recall downloaded copies.
+- Up to 16 links per server, 4 MiB each, retained in memory for 15 minutes or until revoked or the process stops. Use one server worker. Anyone with the server API key can manage all links. This is not an account system or collaborative editing.
+- Keep the server on loopback. A loopback link only works on the same host; it does not create a tunnel. For an already secured remote deployment use HTTPS and restrict allowed origins. Treat the fragment after `#` as a secret; the viewer removes it from the address bar on opening. Reopen the original link rather than refreshing the stripped address.
 
 ### Skills & MCP
 Review tool permissions, enable or disable configured MCP servers, and

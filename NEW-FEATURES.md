@@ -6,6 +6,8 @@
 
 The sections below describe 4.5.0. In the current source, the GUI can also stream a Chromium screencast with a snapshot fallback, expand or pause the preview, and animate the bundled portrait with nine activity states. Agent includes in-chat search, keyboard message actions and next-turn provider, model and thinking overrides. Pipeline approvals, optional terminal reconnection, binary versions and folder moves are covered in the [GUI guide](docs/GUI_GUIDE.md). See the [test report](TEST-REPORT.md) for source-only benchmarks and remaining gaps; these updates are not in the preserved binaries.
 
+Source also supports expiring [read-only file links](docs/GUI_GUIDE.md#share-a-saved-snapshot), a pinned Obscura runtime, [provider probes](docs/PROVIDERS.md#reproduce-the-provider-matrix), an optional embedded desktop window and unsigned native installer targets. See [build instructions](README.md#build-the-desktop-gui) before packaging.
+
 ## Working in a project
 
 - Manage named provider profiles, masked credentials, models, thinking levels and token limits. Override a provider for a CLI task without switching the saved default.

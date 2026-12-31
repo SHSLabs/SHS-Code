@@ -20,12 +20,14 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import stat
 import subprocess
 import tempfile
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
@@ -36,7 +38,7 @@ from contextlib import aclosing, asynccontextmanager, contextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import APIKeyHeader
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool, StrictInt
@@ -77,6 +79,7 @@ async def _lifespan(application: FastAPI):
     except Exception as e:
         logger.warning(f"[Server] Agent git-identity setup failed: {e}")
     logger.info("SHS Code Agent Server started.")
+    application.state.shares = {}
     application.state.terminals = {}
     application.state.background_tasks = set()
     application.state.session_tasks = {}   # session_id -> asyncio.Task
@@ -90,6 +93,7 @@ async def _lifespan(application: FastAPI):
     except Exception as e:
         logger.warning(f"[Server] Stale-session recovery failed: {e}")
     yield
+    application.state.shares.clear()
     from app.server.terminal import shutdown_terminals
     await shutdown_terminals(application.state.terminals)
     from app.server.messaging_routes import shutdown_messaging
@@ -955,6 +959,62 @@ def _checked_content(target: Path, revision: str, *, editor: bool = False) -> by
     if editor and (size > _EDITOR_BYTES or _preview_text(raw, _EDITOR_BYTES) is None):
         raise HTTPException(409, 'Cannot edit a binary or truncated preview.')
     return raw
+
+
+_SHARE_SECONDS = 15 * 60
+
+
+@dataclass(frozen=True)
+class SharedSnapshot:
+    path: str
+    raw: bytes
+    expires: float
+
+
+async def require_share_owner(request: Request, _: None = Depends(require_workspace_write)):
+    if not _API_KEY:
+        raise HTTPException(403, 'Set SHSCODE_API_KEY before sharing snapshots.')
+    if request.url.scheme != 'https' and request.url.hostname not in ('127.0.0.1', 'localhost', '::1'):
+        raise HTTPException(403, 'Sharing requires HTTPS or loopback.')
+
+
+@app.post('/workspace/shares', dependencies=[Depends(require_share_owner)])
+async def create_share(req: ArtifactSnapshot):
+    shares = app.state.shares
+    if len(shares) >= 16:
+        raise HTTPException(409, 'Revoke a link before creating more (limit 16).')
+    target = _literal_workspace_file(req.path)
+    raw = _checked_content(target, req.revision)
+    token = secrets.token_urlsafe(32)
+    share_id = hashlib.sha256(token.encode()).hexdigest()
+    shares[share_id] = SharedSnapshot(req.path, raw, time.time() + _SHARE_SECONDS)
+    asyncio.get_running_loop().call_later(_SHARE_SECONDS, shares.pop, share_id, None)
+    return JSONResponse({'token': token, 'id': share_id}, headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/workspace/shares', dependencies=[Depends(require_share_owner)])
+async def list_shares():
+    links = [{'id': key, 'path': s.path, 'expires': s.expires}
+             for key, s in app.state.shares.items() if s.expires > time.time()]
+    return JSONResponse({'links': links}, headers={'Cache-Control': 'no-store'})
+
+
+@app.delete('/workspace/shares/{share_id}', dependencies=[Depends(require_share_owner)])
+async def revoke_share(share_id: str):
+    app.state.shares.pop(share_id, None)
+    return {'revoked': True}
+
+
+@app.get('/workspace/shared')
+async def shared_snapshot(request: Request):
+    # The fragment is sent only in a header, never in a URL or access log.
+    token = request.headers.get('x-snapshot-token', '')
+    share = app.state.shares.get(hashlib.sha256(token.encode()).hexdigest())
+    if not _API_KEY or share is None or share.expires <= time.time():
+        raise HTTPException(404, 'Link unavailable.')
+    data = _file_preview(Path(share.path).name, share.raw, len(share.raw))
+    data['bytes'] = base64.b64encode(share.raw).decode('ascii')
+    return JSONResponse(data, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
 def _save_version(target: Path, revision: str, raw: bytes, *, tracked_only: bool = False):

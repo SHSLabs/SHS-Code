@@ -186,6 +186,8 @@ Most chat assistants *answer*. SHS-Code **executes**.
 
 The current source adds per-turn provider/model/thinking overrides, interactive pipeline approvals, opt-in terminal reconnection, folder moves and binary snapshots. In Agent, use Ctrl/Cmd+F to find messages, Shift+F10 for message actions and **Expand** to follow the browser screencast. **Live preview** and **Show activity character** are independent preferences. See the [GUI guide](docs/GUI_GUIDE.md) for behavior and limits. The existing release files have not been rebuilt with these changes.
 
+**Share snapshot** gives a recipient a read-only, revocable copy of a saved file for 15 minutes. It requires server authentication and HTTPS or loopback; see the [sharing guide](docs/GUI_GUIDE.md#share-a-saved-snapshot). The [GUI guide](docs/GUI_GUIDE.md) also covers the pinned Obscura download and how to disable fallback. Run `python -m scripts.provider_matrix` for a loopback test or see [explicit live checks](docs/PROVIDERS.md#reproduce-the-provider-matrix).
+
 Run `python -m scripts.slice10_bench` for local comparisons or add `--browser` with Playwright Chromium installed. The [test report](TEST-REPORT.md) gives measured numbers, controls and limitations. These are not vendor or cross-platform speed guarantees.
 
 ### Native Responses API and performance
@@ -209,6 +211,10 @@ python desktop/build.py --target gui
 ```
 
 Run `./release/shscode-gui-linux-4.5.0` on Linux x86-64. The launcher opens the system browser at `http://127.0.0.1:8765/gui`; use `--no-browser` for manual access or `--port 8766` if busy. Start in a trusted project directory. The terminal runs with your permissions. Browser automation separately requires a compatible browser, e.g. `python -m playwright install chromium` in the build environment.
+
+**Current source:** for a Qt WebEngine window, install `python -m pip install '.[desktop,embedded]'` in the build environment and run `python -m desktop.launcher --embedded` as a regular desktop user. This serves the same local GUI on `127.0.0.1`; closing the window stops the server. Missing Qt imports or a missing Linux display select the external-browser path. Without `--embedded`, the default is unchanged.
+
+`python desktop/build.py --installer --installer-dir ./build/installers` builds an **unsigned** GUI installer on the target OS: Debian `.deb` (`dpkg-deb`), macOS `.pkg` (`productbuild`) or Windows setup (`ISCC`). Use a new output directory to preserve earlier installers. `--dry-run` previews commands only. Qt needs working system graphics and platform libraries. Neither Playwright browsers nor Obscura are installed by these commands.
 
 PyInstaller builds on the host OS only. Preview installer steps with `python desktop/build.py --platform windows --signed-installer --dry-run` or replace `windows` with `macos`. For Android ARM64, see the [runtime and build instructions](ANDROID-MISSION-REPORT.md#build-and-verify); the debug APK requires a separate `linux.shs` guest on first use.
 
