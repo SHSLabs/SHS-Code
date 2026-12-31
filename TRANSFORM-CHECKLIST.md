@@ -1,5 +1,15 @@
 # SHS-Code Transformation Checklist
 
+## Slice 18 — final verification (2026-12-31)
+
+**15 requirements: 2 WORKS (1 and 11), 13 PARTIAL, 0 BROKEN, 0 MISSING, 0 UNVERIFIED.** The numbered assessment below counts requirements once. The following checks add evidence, not new requirements. See [TEST-REPORT.md](TEST-REPORT.md) for the runs and limitations.
+
+- [x] **Source tests:** 1,118 passed, 3 skipped, 0 failed, 2 warnings in both serial and parallel runs. The separate Android Python bridge suite passed 9 tests. Isolated saved settings and cached development configuration without changing application defaults.
+- [x] **Live Astra via the configured proxy:** the CLI completed an 11-step coding task using the advertised alias and native Responses. Independently verified the four generated tests and 3,280 input sequences. The proxy rejected the literal Astra model name; direct vendor access was not verified.
+- [x] **GUI:** Chromium opened all 16 panels on both the source host and the existing Linux 4.5.0 binary. Terminal execution, keyboard focus, narrow navigation and clean shutdown passed on both.
+- [x] **Preservation:** checked all six manifest entries and compared all eight release files against their initial hashes. No rebuild or push.
+- [ ] **Still open:** wider provider coverage, Obscura, Android device execution, native Windows/macOS installation and signing, assistive technology and cross-platform performance checks.
+
 ## Slice 16 — Linux GUI and Astra (2026-12-31)
 
 - [x] **Linux GUI:** built `release/shscode-gui-linux-4.5.0`, checked the embedded assets and opened all 16 panels in Chromium. Verified version, occupied-port handling and SIGINT shutdown. See [release notes](RELEASE-NOTES.md).

@@ -145,6 +145,7 @@ class TestCompaction:
         assert "compacted" in r and "requirements=" in r
 
 
+@pytest.mark.usefixtures("isolated_config_home")
 class TestModes:
     def test_default_is_coding(self, tmp_path, monkeypatch):
         monkeypatch.setenv("SHSCODE_HOME", str(tmp_path))

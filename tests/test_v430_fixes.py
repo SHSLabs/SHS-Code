@@ -32,6 +32,7 @@ os.environ.setdefault("APP_ENV", "test")
 # 1. max_steps configuration architecture
 # ═══════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.usefixtures("isolated_config_home")
 class TestMaxStepsConfig:
     """The configured max_steps must be exactly what the runtime uses."""
 

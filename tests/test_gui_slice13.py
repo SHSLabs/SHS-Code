@@ -45,6 +45,9 @@ def test_all_panels_and_session_resume(page):
     page.emulate_media(reduced_motion='reduce')
     panels = page.locator('[data-panel]').evaluate_all('items => items.map(i => i.dataset.panel)')
     assert len(panels) == 16
+    labels = page.locator('[data-panel]').evaluate_all('items => items.map(i => i.lastChild.textContent.trim())')
+    guide = page.locator('#panel-help details').filter(has_text='What each panel does')
+    expect(guide.locator('li > b:first-child')).to_have_text(labels)
     for name in panels:
         button(page, 'Toggle navigation').click()
         page.click(f'[data-panel={name}]')

@@ -15,7 +15,7 @@
 4. [The screen layout](#4-the-screen-layout)
 5. [Hiding and showing the navigation (slide menu)](#5-hiding-and-showing-the-navigation-slide-menu)
 6. [Your first task — step by step](#6-your-first-task--step-by-step)
-7. [The 14 panels explained, one by one](#7-the-14-panels-explained-one-by-one)
+7. [The 16 panels explained, one by one](#7-the-16-panels-explained-one-by-one)
 8. [Understanding what the agent shows you](#8-understanding-what-the-agent-shows-you)
 9. [Task statuses and what they mean](#9-task-statuses-and-what-they-mean)
 10. [Working with Git and GitHub safely](#10-working-with-git-and-github-safely)
@@ -103,7 +103,7 @@ The GUI has three areas:
 └──────────┴─────────────────────────────────────────────┘
 ```
 
-- **Left — the navigation sidebar**: the menu with all 14 panels, and the
+- **Left — the navigation sidebar**: the menu with all 16 panels, and the
   connection status dot at the bottom.
 - **Top — the top bar**: the ☰ menu button (hide/show the sidebar), the current
   panel name, the active model, and a **↻ Refresh** button for the panel.
@@ -171,7 +171,7 @@ it uses, each step it takes. The agent's answer **streams in live** in the chat.
 commit (and push). Commits are properly credited to you and to
 **SHS-Agent** (the agent's GitHub identity).
 
-## 7. The 14 panels explained, one by one
+## 7. The 16 panels explained, one by one
 
 ### ◧ Dashboard
 The overview home screen. Shows at a glance: which AI model is active, the
@@ -201,12 +201,14 @@ concurrency, and checked by a QA gate. The panel shows the honest result:
 QA pass/fail, how many tasks, peak workers, conflicts, unresolved items. The four built-in roles also show incremental text while each stage is running; the final stage output replaces its live preview.
 
 ### ▤ Workspace
-Two tabs at the top:
+Four tabs at the top:
 
 - **Files** — a browser for the server's working folder. Click folders to
   expand, click a file to view its contents (large files are truncated
   for safety). You cannot escape the workspace folder — path traversal
   is blocked. Drag a file onto an existing folder or **Drop into project root** to move it. The move refuses an existing destination and requires saved edits; right-click or press Shift+F10 for a folder-path move action. **Versions** stores a current text snapshot and then retains up to 20 pre-save revisions in the server journal; loading the history is optional, and restore rejects stale files.
+- **Artifacts** — preview files linked to tasks in the selected project.
+- **Visual tasks** — browse project tasks and open a task to inspect its progress.
 - **Changes** — a diff-viewer (v4.2.0): it shows exactly *what changed*
   in your project, like a before/after comparison. Every changed file is
   listed with a colored letter — **M** (modified), **A** (added),
@@ -222,6 +224,11 @@ Two tabs at the top:
 
 *Why you'll love it:* instead of trusting that "the agent changed 3
 files", you can *see* every line it touched before you commit anything.
+
+### Skills & MCP
+Review tool permissions, enable or disable configured MCP servers, and
+choose which skills the agent can use automatically. A server marked
+**enabled** isn't necessarily connected.
 
 ### ▸_ Terminal
 A real command line in the browser, running in the server's working directory.
@@ -259,6 +266,10 @@ color-coded (INFO blue, WARNING yellow, ERROR red).
 What the agent remembers: **MEMORY.md** (project knowledge), **USER.md**
 (your preferences), and **long-term memory** entries with timestamps.
 This is how the agent gets better acquainted with your project over time.
+
+### Providers
+Save named provider profiles and switch between them. Check the model and
+endpoint before selecting a profile for new tasks.
 
 ### ⚙ Settings
 The effective configuration (values, with secrets masked) and the

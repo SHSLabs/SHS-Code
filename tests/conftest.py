@@ -11,6 +11,17 @@ os.environ.setdefault("SHSCODE_WORKSPACE", _tmp_ws)
 
 
 @pytest.fixture
+def isolated_config_home(tmp_path, monkeypatch):
+    from app.config import Config
+
+    # Config caches its home at import time, before tests can set SHSCODE_HOME.
+    monkeypatch.setattr("app.config._HOME", tmp_path / ".shscode")
+    Config.reset()
+    yield
+    Config.reset()
+
+
+@pytest.fixture
 def tmp_workspace(tmp_path):
     prev = env.getenv("WORKSPACE", "")
     os.environ["SHSCODE_WORKSPACE"] = str(tmp_path)

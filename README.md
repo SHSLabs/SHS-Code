@@ -1831,7 +1831,7 @@ The sidebar slides out of the way for full-width content.
 Two user-facing additions:
 
 1. **Beginner-friendly GUI guide** — `docs/GUI_GUIDE.md` (15 chapters, plain language, **zero programming knowledge assumed**)
-2. **In-app Help / Guide panel** (14th panel) with quick-start, panel reference, status legend, shortcuts, and troubleshooting
+2. **In-app Help / Guide** with quick-start instructions, a reference for all 16 panels, status legend, shortcuts, and troubleshooting
 
 Also mirrored to the Docs repo.
 

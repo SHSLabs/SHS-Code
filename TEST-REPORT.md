@@ -1,3 +1,30 @@
+# Slice 18 — final verification (2026-12-31 UTC)
+
+Linux x86-64, Python 3.12.3, source baseline `acc0e44` (Slice 17). The existing packages were not rebuilt. The full suite exercises source, not the contents of those packages.
+
+## Tests and isolation fix
+
+- With Chromium enabled and a fresh `HOME`, `python -m pytest -n 0 -rs` collected **1,121** tests: **1,118 passed, 3 skipped, 0 failed**, with 2 warnings in 284.17 s. The skips were two Linux sandbox checks and the optional AsyncSSH test. The warnings concerned a temporary Fernet key and a provider-detection fixture.
+- Reproduced the eight configuration-dependent failures from Slice 14 with `max_steps: 30` in a temporary home. The tests changed directories or environment variables after `app.config` had cached the home path. A fixture now isolates that path for `TestMaxStepsConfig` and `TestModes`. All 22 tests in those classes passed with the saved setting still present. Production configuration precedence is unchanged.
+- The first four-worker run exposed two order-dependent failures: a development configuration cached by a step-budget test reached the resume-protocol tests. Resetting `Config` before and after the isolated tests fixed the eight-test reproducer. The full four-worker rerun with a configured home (`python -m pytest -rs`) finished with **1,118 passed, 3 skipped, 0 failed, 2 warnings in 174.59 s**. Serial, parallel and focused runs overlap; do not add them.
+- `python -m pytest -n 0 android/runtime/test_mobile.py` passed **9** additional bridge tests outside the default `tests/` path. This is host-side Python coverage, not an Android install or launch. The 24 Responses tests and 56 GUI-module tests are already included in the main suite.
+
+## Live Astra coding task
+
+The source CLI ran in an empty workspace with a separate home. The local proxy rejected the literal `gpt-6.3-astra` name with HTTP 400. Its `/v1/models` endpoint advertised only `claude-sonnet-4-5`, configured to route to `openai/responses/gpt-6.3-astra`. The retry used that alias and explicit Responses mode without changing the proxy. This verifies the configured proxy path, not direct vendor access or independent upstream identity.
+
+The CLI created `runs.py` and `test_runs.py` to count consecutive equal values in an iterable. Eleven streamed `POST /v1/responses` turns returned HTTP 200 and `response.completed`, with tool outputs carried into subsequent requests. The CLI exited 0 after `terminate` at step 11. All four generated unit tests passed on independent rerun. A separate reference implementation matched all 3,280 sequences of lengths 0–7 over `{-1, 0, 1}`; a case with unhashable list values also passed.
+
+## GUI and preservation
+
+The source desktop launcher and existing `shscode-gui-linux-4.5.0` each served version 4.5.0 on loopback in a fresh Git workspace. In Chromium, all **16 panels** opened on each host, the one-command terminal returned `5555` for `expr 1234 + 4321`, and the 390 × 844 layout supported keyboard navigation, Escape focus return and opening Workspace. No page exceptions or HTTP 5xx responses occurred. Both hosts exited 0 on SIGINT.
+
+The sidebar had 16 panels but the Help reference listed only 14. Added **Skills & MCP** and **Providers** in source and corrected the [GUI guide](docs/GUI_GUIDE.md). The browser regression now compares the Help entries with all sidebar labels in order. It and the seven static diff-viewer tests passed on a focused rerun. Expanded and collapsed Help were also checked on the source server at desktop and phone widths. The preserved binary still has the old Help text.
+
+All six versioned files passed the release manifest. All eight files in `release/`, including the manifest and older Linux binary, retained their baseline hashes. No push or publication. See the [current checklist](TRANSFORM-CHECKLIST.md) for remaining platform limits.
+
+---
+
 # Slice 16 — verification report (2026-12-31 UTC)
 
 ## Packaged Linux GUI
